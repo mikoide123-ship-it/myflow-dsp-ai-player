@@ -37,10 +37,13 @@ object BuiltInEqPresets {
 class SettingsDataStore(private val context: Context) {
 
   private object Keys {
+    val DSP_ENABLED = booleanPreferencesKey("dsp_master_enabled")
+    val EQ_ENABLED = booleanPreferencesKey("eq_enabled")
     val ACTIVE_PRESET_ID = stringPreferencesKey("active_preset_id")
     val BAND_LEVELS = stringPreferencesKey("band_levels_mb")
     val PRE_AMP_DB = floatPreferencesKey("pre_amp_db")
     val AUTO_PRE_AMP = booleanPreferencesKey("auto_pre_amp_enabled")
+    val BASS_BOOST_ENABLED = booleanPreferencesKey("bass_boost_enabled")
     val BASS_BOOST = intPreferencesKey("bass_boost_strength")
     val SPATIAL_ENABLED = booleanPreferencesKey("spatial_surround_enabled")
     val SPATIAL_STRENGTH = intPreferencesKey("spatial_strength")
@@ -75,11 +78,17 @@ class SettingsDataStore(private val context: Context) {
           VisualizerMode.entries.firstOrNull { it.name == name }
         } ?: VisualizerMode.SPECTRUM_BARS
 
+      val rawPresetId = prefs[Keys.ACTIVE_PRESET_ID] ?: DspPresets.ID_FLAT
+      val resolvedPresetId = DspPresets.findById(rawPresetId)?.id ?: rawPresetId
+
       DspSettings(
-        activePresetId = prefs[Keys.ACTIVE_PRESET_ID] ?: "flat",
+        dspEnabled = prefs[Keys.DSP_ENABLED] ?: true,
+        eqEnabled = prefs[Keys.EQ_ENABLED] ?: true,
+        activePresetId = resolvedPresetId,
         bandLevelsMb = parsedBands,
         preAmpDb = (prefs[Keys.PRE_AMP_DB] ?: 0.0f).coerceIn(-12.0f, 6.0f),
         autoPreAmpEnabled = prefs[Keys.AUTO_PRE_AMP] ?: true,
+        bassBoostEnabled = prefs[Keys.BASS_BOOST_ENABLED] ?: true,
         bassBoostStrength = (prefs[Keys.BASS_BOOST] ?: 250).coerceIn(0, 1000),
         spatialSurroundEnabled = prefs[Keys.SPATIAL_ENABLED] ?: true,
         spatialStrength = (prefs[Keys.SPATIAL_STRENGTH] ?: 650).coerceIn(0, 1000),
@@ -91,9 +100,23 @@ class SettingsDataStore(private val context: Context) {
       )
     }
 
+  suspend fun setDspEnabled(enabled: Boolean) {
+    context.dspDataStore.edit { it[Keys.DSP_ENABLED] = enabled }
+  }
+
+  suspend fun setEqEnabled(enabled: Boolean) {
+    context.dspDataStore.edit { it[Keys.EQ_ENABLED] = enabled }
+  }
+
+  suspend fun setBassBoostEnabled(enabled: Boolean) {
+    context.dspDataStore.edit { it[Keys.BASS_BOOST_ENABLED] = enabled }
+  }
+
   suspend fun updateEqPreset(presetId: String, bandLevelsMb: List<Int>) {
     val clean = bandLevelsMb.take(10).map { it.coerceIn(-1200, 1200) }
     context.dspDataStore.edit { prefs ->
+      prefs[Keys.DSP_ENABLED] = true
+      prefs[Keys.EQ_ENABLED] = true
       prefs[Keys.ACTIVE_PRESET_ID] = presetId
       prefs[Keys.BAND_LEVELS] = clean.joinToString(",")
     }
@@ -102,8 +125,11 @@ class SettingsDataStore(private val context: Context) {
   suspend fun applyPresetProfile(profile: DspPresetProfile) {
     val clean = profile.toEqPreset().bandLevelsMb.take(10).map { it.coerceIn(-1200, 1200) }
     context.dspDataStore.edit { prefs ->
+      prefs[Keys.DSP_ENABLED] = true
+      prefs[Keys.EQ_ENABLED] = true
       prefs[Keys.ACTIVE_PRESET_ID] = profile.id
       prefs[Keys.BAND_LEVELS] = clean.joinToString(",")
+      prefs[Keys.BASS_BOOST_ENABLED] = profile.bassBoostEnabled
       prefs[Keys.BASS_BOOST] = profile.bassBoostStrength.coerceIn(0, 1000)
       prefs[Keys.SPATIAL_ENABLED] = profile.spatialEnabled
       prefs[Keys.SPATIAL_STRENGTH] = profile.spatialStrength.coerceIn(0, 1000)
@@ -119,10 +145,14 @@ class SettingsDataStore(private val context: Context) {
     autoPreAmpEnabled: Boolean? = null,
   ) {
     val clean = bandLevelsMb.take(10).map { it.coerceIn(-1200, 1200) }
+    val cleanBass = bassBoostStrength.coerceIn(0, 1000)
     context.dspDataStore.edit { prefs ->
+      prefs[Keys.DSP_ENABLED] = true
+      prefs[Keys.EQ_ENABLED] = true
       prefs[Keys.ACTIVE_PRESET_ID] = presetId
       prefs[Keys.BAND_LEVELS] = clean.joinToString(",")
-      prefs[Keys.BASS_BOOST] = bassBoostStrength.coerceIn(0, 1000)
+      prefs[Keys.BASS_BOOST_ENABLED] = cleanBass > 0
+      prefs[Keys.BASS_BOOST] = cleanBass
       prefs[Keys.SPATIAL_ENABLED] = spatialSurroundEnabled
       if (preAmpDb != null && preAmpDb.isFinite()) {
         prefs[Keys.PRE_AMP_DB] = preAmpDb.coerceIn(-12.0f, 6.0f)
@@ -151,10 +181,13 @@ class SettingsDataStore(private val context: Context) {
         profileKey = device.profileKey,
         categoryId = device.category.id,
         deviceName = device.deviceName,
+        dspEnabled = settings.dspEnabled,
+        eqEnabled = settings.eqEnabled,
         presetId = settings.activePresetId,
         bandLevelsMb = settings.bandLevelsMb.take(10).map { it.coerceIn(-1200, 1200) },
         preAmpDb = settings.preAmpDb.coerceIn(-12.0f, 6.0f),
         autoPreAmpEnabled = settings.autoPreAmpEnabled,
+        bassBoostEnabled = settings.bassBoostEnabled,
         bassBoostStrength = settings.bassBoostStrength.coerceIn(0, 1000),
         spatialSurroundEnabled = settings.spatialSurroundEnabled,
         spatialStrength = settings.spatialStrength.coerceIn(0, 1000),
@@ -184,10 +217,13 @@ class SettingsDataStore(private val context: Context) {
         List(10) { 0 }
       }
     context.dspDataStore.edit { prefs ->
+      prefs[Keys.DSP_ENABLED] = profile.dspEnabled
+      prefs[Keys.EQ_ENABLED] = profile.eqEnabled
       prefs[Keys.ACTIVE_PRESET_ID] = profile.presetId
       prefs[Keys.BAND_LEVELS] = cleanBands.joinToString(",")
       prefs[Keys.PRE_AMP_DB] = profile.preAmpDb.coerceIn(-12.0f, 6.0f)
       prefs[Keys.AUTO_PRE_AMP] = profile.autoPreAmpEnabled
+      prefs[Keys.BASS_BOOST_ENABLED] = profile.bassBoostEnabled
       prefs[Keys.BASS_BOOST] = profile.bassBoostStrength.coerceIn(0, 1000)
       prefs[Keys.SPATIAL_ENABLED] = profile.spatialSurroundEnabled
       prefs[Keys.SPATIAL_STRENGTH] = profile.spatialStrength.coerceIn(0, 1000)
@@ -210,7 +246,13 @@ class SettingsDataStore(private val context: Context) {
   }
 
   suspend fun setBassBoost(strength: Int) {
-    context.dspDataStore.edit { it[Keys.BASS_BOOST] = strength.coerceIn(0, 1000) }
+    val clean = strength.coerceIn(0, 1000)
+    context.dspDataStore.edit { prefs ->
+      prefs[Keys.BASS_BOOST] = clean
+      if (clean > 0) {
+        prefs[Keys.BASS_BOOST_ENABLED] = true
+      }
+    }
   }
 
   suspend fun setSpatialSurround(enabled: Boolean) {

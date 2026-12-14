@@ -5,6 +5,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.BuildConfig
 import com.example.audio.AudioOutputProfileManager
+import com.example.audio.AudioSessionBindingState
 import com.example.audio.DspController
 import com.example.audio.DspPresets
 import com.example.audio.DspTelemetryState
@@ -89,6 +90,7 @@ class ProMusicViewModel(application: Application) : AndroidViewModel(application
 
   val dspTelemetry: StateFlow<DspTelemetryState> = dspController.telemetry
   val activeAudioSessionId: StateFlow<Int> = dspController.audioSessionId
+  val dspSessionBinding: StateFlow<AudioSessionBindingState> = dspController.sessionBindingState
 
   private val playbackController =
     PlaybackController(application) { startedTrackId ->
@@ -312,6 +314,13 @@ class ProMusicViewModel(application: Application) : AndroidViewModel(application
       settingsStore.dspSettings.collect { settings ->
         dspController.applySettings(settings)
         playbackController.applyDspSettings(settings)
+      }
+    }
+    viewModelScope.launch {
+      playbackController.snapshot.collect { snap ->
+        if (snap.audioSessionId > 0 && dspController.audioSessionId.value != snap.audioSessionId) {
+          dspController.updateAudioSessionId(snap.audioSessionId)
+        }
       }
     }
     viewModelScope.launch {
@@ -642,11 +651,47 @@ class ProMusicViewModel(application: Application) : AndroidViewModel(application
   }
 
   // DSP & Settings
+  fun bindAudioSessionId(rawSessionId: Int) {
+    dspController.updateAudioSessionId(rawSessionId)
+  }
+
   private suspend fun persistCurrentDeviceProfile(updatedSettings: DspSettings) {
     if (isRestoringDeviceProfile) return
     val activeDevice = audioOutputManager.activeDevice.value
     settingsStore.saveDeviceAcousticProfile(activeDevice, updatedSettings)
     audioOutputManager.markAutoProfileActive(true)
+  }
+
+  fun setDspEnabled(enabled: Boolean) {
+    dspController.setDspEnabled(enabled)
+    val updated = uiState.value.dspSettings.copy(dspEnabled = enabled)
+    viewModelScope.launch {
+      settingsStore.setDspEnabled(enabled)
+      persistCurrentDeviceProfile(updated)
+    }
+  }
+
+  fun setEqEnabled(enabled: Boolean) {
+    dspController.setEqEnabled(enabled)
+    val updated = uiState.value.dspSettings.copy(eqEnabled = enabled)
+    viewModelScope.launch {
+      settingsStore.setEqEnabled(enabled)
+      persistCurrentDeviceProfile(updated)
+    }
+  }
+
+  fun setBassBoostEnabled(enabled: Boolean) {
+    dspController.setBassBoostEnabled(enabled)
+    val updated = uiState.value.dspSettings.copy(bassBoostEnabled = enabled)
+    viewModelScope.launch {
+      settingsStore.setBassBoostEnabled(enabled)
+      persistCurrentDeviceProfile(updated)
+    }
+  }
+
+  fun resetEqToFlat() {
+    val flat = DspPresets.findById(DspPresets.ID_FLAT) ?: return
+    selectEqPreset(flat.toEqPreset())
   }
 
   fun selectEqPreset(preset: EqPreset) {
@@ -656,8 +701,11 @@ class ProMusicViewModel(application: Application) : AndroidViewModel(application
       dspController.applyPresetProfile(profile)
       val updated =
         currentDsp.copy(
+          dspEnabled = true,
+          eqEnabled = true,
           activePresetId = profile.id,
           bandLevelsMb = profile.toEqPreset().bandLevelsMb,
+          bassBoostEnabled = profile.bassBoostEnabled,
           bassBoostStrength = profile.bassBoostStrength,
           spatialSurroundEnabled = profile.spatialEnabled,
           spatialStrength = profile.spatialStrength,
@@ -669,9 +717,12 @@ class ProMusicViewModel(application: Application) : AndroidViewModel(application
     } else {
       val updated =
         currentDsp.copy(
+          dspEnabled = true,
+          eqEnabled = true,
           activePresetId = preset.id,
           bandLevelsMb = preset.bandLevelsMb,
         )
+      dspController.applySettings(updated)
       viewModelScope.launch {
         settingsStore.updateEqPreset(preset.id, preset.bandLevelsMb)
         persistCurrentDeviceProfile(updated)
@@ -732,7 +783,13 @@ class ProMusicViewModel(application: Application) : AndroidViewModel(application
 
   fun setBassBoost(strength: Int) {
     val clean = strength.coerceIn(0, 1000)
-    val updated = uiState.value.dspSettings.copy(bassBoostStrength = clean)
+    val enableBass = if (clean > 0) true else uiState.value.dspSettings.bassBoostEnabled
+    val updated =
+      uiState.value.dspSettings.copy(
+        bassBoostEnabled = enableBass,
+        bassBoostStrength = clean,
+      )
+    dspController.applySettings(updated)
     viewModelScope.launch {
       settingsStore.setBassBoost(clean)
       persistCurrentDeviceProfile(updated)
@@ -740,6 +797,7 @@ class ProMusicViewModel(application: Application) : AndroidViewModel(application
   }
 
   fun setSpatialSurround(enabled: Boolean) {
+    dspController.setVirtualizerEnabled(enabled)
     val updated = uiState.value.dspSettings.copy(spatialSurroundEnabled = enabled)
     viewModelScope.launch {
       settingsStore.setSpatialSurround(enabled)
@@ -749,6 +807,7 @@ class ProMusicViewModel(application: Application) : AndroidViewModel(application
 
   fun setSpatialStrength(strength: Int) {
     val clean = strength.coerceIn(0, 1000)
+    dspController.setVirtualizerStrength(clean)
     val updated = uiState.value.dspSettings.copy(spatialStrength = clean)
     viewModelScope.launch {
       settingsStore.setSpatialStrength(clean)
@@ -1027,9 +1086,12 @@ class ProMusicViewModel(application: Application) : AndroidViewModel(application
     val savedPresetId = repository.saveCustomEqPreset(call.presetName, bandLevelsMb)
     val updatedSettings =
       currentDsp.copy(
+        dspEnabled = true,
+        eqEnabled = true,
         activePresetId = savedPresetId,
         bandLevelsMb = bandLevelsMb,
         preAmpDb = targetPreAmp,
+        bassBoostEnabled = call.enableBassBoost,
         bassBoostStrength = targetBass,
         spatialSurroundEnabled = call.enableThx360,
       )

@@ -339,10 +339,13 @@ class PlaybackController(
     val controller = mediaController ?: return
     val args =
       Bundle().apply {
+        putBoolean(ProMusicPlaybackService.EXTRA_DSP_ENABLED, settings.dspEnabled)
+        putBoolean(ProMusicPlaybackService.EXTRA_EQ_ENABLED, settings.eqEnabled)
         putString(ProMusicPlaybackService.EXTRA_PRESET_ID, settings.activePresetId)
         putIntArray(ProMusicPlaybackService.EXTRA_BANDS, settings.bandLevelsMb.toIntArray())
         putFloat(ProMusicPlaybackService.EXTRA_PRE_AMP_DB, settings.preAmpDb)
         putBoolean(ProMusicPlaybackService.EXTRA_AUTO_PRE_AMP, settings.autoPreAmpEnabled)
+        putBoolean(ProMusicPlaybackService.EXTRA_BASS_BOOST_ENABLED, settings.bassBoostEnabled)
         putInt(ProMusicPlaybackService.EXTRA_BASS_BOOST, settings.bassBoostStrength)
         putBoolean(ProMusicPlaybackService.EXTRA_SPATIAL_ENABLED, settings.spatialSurroundEnabled)
         putInt(ProMusicPlaybackService.EXTRA_SPATIAL_STRENGTH, settings.spatialStrength)

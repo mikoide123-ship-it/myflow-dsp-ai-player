@@ -34,6 +34,7 @@ data class DspTelemetryState(
   val gainReductionDb: Float = 0f,
   val activeHeadroomDb: Float = 0f,
   val activeAudioSessionId: Int = 0,
+  val isSessionBound: Boolean = false,
 )
 
 /**
@@ -50,10 +51,14 @@ object AudioSessionIdNormalizer {
 
 /**
  * Puente reactivo (StateFlow) entre el procesador de tiempo real [ImmersiveDspAudioProcessor],
+ * los efectos de sesión acoplados al `audioSessionId` ([AudioSessionEffectBridge]),
  * el servicio de reproducción Media3 y el ViewModel/UI de Jetpack Compose.
  */
 @OptIn(UnstableApi::class)
-class DspController private constructor(private val appContext: Context) {
+class DspController private constructor(
+  private val appContext: Context,
+  private val sessionEffectsBridge: AudioSessionEffectBridge = AndroidAudioSessionEffectBridge(),
+) {
 
   val audioProcessor: ImmersiveDspAudioProcessor = ImmersiveDspAudioProcessor()
 
@@ -65,11 +70,17 @@ class DspController private constructor(private val appContext: Context) {
   private val _audioSessionId = MutableStateFlow(0)
   val audioSessionId: StateFlow<Int> = _audioSessionId.asStateFlow()
 
+  val sessionBindingState: StateFlow<AudioSessionBindingState> = sessionEffectsBridge.bindingState
+
   private val _telemetry = MutableStateFlow(DspTelemetryState())
   val telemetry: StateFlow<DspTelemetryState> = _telemetry.asStateFlow()
 
   private val _activeSettings = MutableStateFlow(DspSettings())
   val activeSettings: StateFlow<DspSettings> = _activeSettings.asStateFlow()
+
+  // Búfer reutilizable de 10 bandas para evitar asignaciones en ráfagas de control UI
+  private val scratchBandGainsDb = FloatArray(10)
+  private val settingsLock = Any()
 
   private var lastObservedBlockCounter: Long = -1L
 
@@ -78,17 +89,44 @@ class DspController private constructor(private val appContext: Context) {
   }
 
   /**
-   * Publica el audioSessionId activo de ExoPlayer para que futuros módulos DSP o AudioEffects
-   * nativos puedan acoplarse directamente a la sesión de salida.
+   * Publica y acopla el `audioSessionId` activo de ExoPlayer al motor DSP y al puente
+   * de efectos de sesión (`BassBoost` / `Virtualizer`). Cuando el ID cambia o se libera (0),
+   * los efectos previos se liberan de forma segura sin fugas.
    */
   fun updateAudioSessionId(rawSessionId: Int) {
     val normalized = AudioSessionIdNormalizer.normalize(rawSessionId)
+    val currentSettings = _activeSettings.value
+    if (normalized > 0) {
+      sessionEffectsBridge.bindToSession(normalized, currentSettings)
+    } else {
+      sessionEffectsBridge.release()
+    }
     if (_audioSessionId.value != normalized) {
       _audioSessionId.value = normalized
     }
-    if (_telemetry.value.activeAudioSessionId != normalized) {
-      _telemetry.value = _telemetry.value.copy(activeAudioSessionId = normalized)
+    val boundNow = sessionEffectsBridge.bindingState.value.isBound
+    if (_telemetry.value.activeAudioSessionId != normalized || _telemetry.value.isSessionBound != boundNow) {
+      _telemetry.value =
+        _telemetry.value.copy(
+          activeAudioSessionId = normalized,
+          isSessionBound = boundNow,
+        )
     }
+    // Re-armonizar ganancia software/hardware cuando cambia el acoplamiento de sesión
+    applySettingsToAudioProcessor(currentSettings)
+  }
+
+  /**
+   * Libera explícitamente los efectos nativos asociados a la sesión de audio activa.
+   */
+  fun releaseSessionEffects() {
+    sessionEffectsBridge.release()
+    _audioSessionId.value = 0
+    _telemetry.value =
+      _telemetry.value.copy(
+        activeAudioSessionId = 0,
+        isSessionBound = false,
+      )
   }
 
   /**
@@ -115,15 +153,29 @@ class DspController private constructor(private val appContext: Context) {
   }
 
   /**
-   * Aplica los ajustes completos del usuario al procesador PCM en tiempo real sin bloqueos.
+   * Aplica los ajustes completos del usuario al procesador PCM en tiempo real y al puente de
+   * efectos del `audioSessionId` activo sin asignaciones por llamada.
    */
   fun applySettings(settings: DspSettings) {
     _activeSettings.value = settings
-    val gainsDb = FloatArray(10) { idx ->
-      val mb = settings.bandLevelsMb.getOrElse(idx) { 0 }
-      (mb / 100f).coerceIn(-12f, 12f)
+    if (_audioSessionId.value > 0 && !sessionEffectsBridge.bindingState.value.isBound) {
+      sessionEffectsBridge.bindToSession(_audioSessionId.value, settings)
+    } else {
+      sessionEffectsBridge.applySettings(settings)
     }
-    audioProcessor.setEqBandGainsDb(gainsDb)
+    applySettingsToAudioProcessor(settings)
+  }
+
+  private fun applySettingsToAudioProcessor(settings: DspSettings) {
+    synchronized(settingsLock) {
+      for (idx in 0 until 10) {
+        val mb = settings.bandLevelsMb.getOrElse(idx) { 0 }
+        scratchBandGainsDb[idx] = (mb / 100f).coerceIn(-12f, 12f)
+      }
+      audioProcessor.setDspEnabled(settings.dspEnabled)
+      audioProcessor.setEqEnabled(settings.eqEnabled)
+      audioProcessor.setEqBandGainsDb(scratchBandGainsDb)
+    }
     audioProcessor.setPreAmpParams(
       preAmpDb = settings.preAmpDb,
       autoPreAmpEnabled = settings.autoPreAmpEnabled,
@@ -133,42 +185,89 @@ class DspController private constructor(private val appContext: Context) {
     val crossfeed = matchedProfile?.crossfeedAmount ?: 0.11f
     val airExtra = matchedProfile?.airExtraDb ?: 0.0f
 
+    // Evita doble saturación cuando el hardware Android ya aplica BassBoost/Virtualizer en la sesión
+    val binding = sessionEffectsBridge.bindingState.value
+    val swBassScale = if (binding.nativeBassBoostAttached) 0.35f else 1.0f
+    val swSpatialScale = if (binding.nativeVirtualizerAttached) 0.55f else 1.0f
+
     audioProcessor.setSpatialAndBassParams(
-      bassBoostAmount = (settings.bassBoostStrength / 1000f).coerceIn(0f, 1f),
+      bassBoostAmount = ((settings.bassBoostStrength / 1000f).coerceIn(0f, 1f)) * swBassScale,
       spatialEnabled = settings.spatialSurroundEnabled,
-      spatialWidth = (settings.spatialStrength / 1000f).coerceIn(0f, 1f),
+      spatialWidth = ((settings.spatialStrength / 1000f).coerceIn(0f, 1f)) * swSpatialScale,
       crossfeedAmount = crossfeed,
       airExtraDb = airExtra,
+      bassBoostEnabled = settings.bassBoostEnabled,
     )
   }
 
   /**
-   * Aplica inmediatamente un perfil psicoacústico completo al procesador de audio.
+   * Aplica inmediatamente un perfil psicoacústico completo al procesador de audio y a la sesión activa.
    */
   fun applyPresetProfile(profile: DspPresetProfile) {
-    val gainsDb = FloatArray(10) { idx -> profile.bandGainsDb.getOrElse(idx) { 0f } }
-    audioProcessor.setEqBandGainsDb(gainsDb)
-    audioProcessor.setSpatialAndBassParams(
-      bassBoostAmount = profile.bassBoostAmount,
-      spatialEnabled = profile.spatialEnabled,
-      spatialWidth = profile.spatialWidth,
-      crossfeedAmount = profile.crossfeedAmount,
-      airExtraDb = profile.airExtraDb,
-    )
+    val updated =
+      _activeSettings.value.copy(
+        dspEnabled = true,
+        eqEnabled = true,
+        activePresetId = profile.id,
+        bandLevelsMb = profile.toEqPreset().bandLevelsMb,
+        bassBoostEnabled = profile.bassBoostEnabled,
+        bassBoostStrength = profile.bassBoostStrength,
+        spatialSurroundEnabled = profile.spatialEnabled,
+        spatialStrength = profile.spatialStrength,
+      )
+    applySettings(updated)
+  }
+
+  fun setDspEnabled(enabled: Boolean) {
+    applySettings(_activeSettings.value.copy(dspEnabled = enabled))
+  }
+
+  fun setEqEnabled(enabled: Boolean) {
+    applySettings(_activeSettings.value.copy(eqEnabled = enabled))
+  }
+
+  fun setBassBoostEnabled(enabled: Boolean) {
+    applySettings(_activeSettings.value.copy(bassBoostEnabled = enabled))
+  }
+
+  fun setBassBoostStrength(strength: Int) {
+    val clean = strength.coerceIn(0, 1000)
+    applySettings(_activeSettings.value.copy(bassBoostStrength = clean))
+  }
+
+  fun setVirtualizerEnabled(enabled: Boolean) {
+    applySettings(_activeSettings.value.copy(spatialSurroundEnabled = enabled))
+  }
+
+  fun setVirtualizerStrength(strength: Int) {
+    val clean = strength.coerceIn(0, 1000)
+    applySettings(_activeSettings.value.copy(spatialStrength = clean))
   }
 
   /**
    * Actualiza una sola banda en vivo con suavizado de 12 ms libre de clics.
    */
   fun updateSingleBandMillibels(bandIndex: Int, millibels: Int) {
-    audioProcessor.setEqBandGainDb(bandIndex, (millibels / 100f).coerceIn(-12f, 12f))
+    val clamped = millibels.coerceIn(-1200, 1200)
+    audioProcessor.setEqBandGainDb(bandIndex, clamped / 100f)
+    val current = _activeSettings.value
+    if (bandIndex in 0..9) {
+      val updatedBands =
+        current.bandLevelsMb.toMutableList().apply {
+          if (bandIndex < size) this[bandIndex] = clamped
+        }
+      _activeSettings.value = current.copy(activePresetId = "manual", bandLevelsMb = updatedBands)
+    }
   }
 
   /**
    * Ajusta en vivo el Pre-Amp (-12..+6 dB) y el modo Auto-PreAmp con transición suave de 12 ms.
    */
   fun setPreAmpParams(preAmpDb: Float, autoPreAmpEnabled: Boolean) {
-    audioProcessor.setPreAmpParams(preAmpDb, autoPreAmpEnabled)
+    val clean = if (preAmpDb.isFinite()) preAmpDb.coerceIn(-12.0f, 6.0f) else 0.0f
+    audioProcessor.setPreAmpParams(clean, autoPreAmpEnabled)
+    _activeSettings.value =
+      _activeSettings.value.copy(preAmpDb = clean, autoPreAmpEnabled = autoPreAmpEnabled)
   }
 
   /**
@@ -241,6 +340,7 @@ class DspController private constructor(private val appContext: Context) {
                 gainReductionDb = nextGainReductionDb,
                 activeHeadroomDb = audioProcessor.telemetryHeadroomDb,
                 activeAudioSessionId = _audioSessionId.value,
+                isSessionBound = sessionEffectsBridge.bindingState.value.isBound,
               )
 
             delay(TELEMETRY_POLL_INTERVAL_MS)
@@ -278,5 +378,10 @@ class DspController private constructor(private val appContext: Context) {
           INSTANCE ?: DspController(context.applicationContext).also { INSTANCE = it }
         }
     }
+
+    internal fun createForTesting(
+      context: Context,
+      sessionEffectsBridge: AudioSessionEffectBridge,
+    ): DspController = DspController(context.applicationContext, sessionEffectsBridge)
   }
 }
