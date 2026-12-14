@@ -8,16 +8,21 @@ import androidx.compose.ui.graphics.Color
 // Cero colores neón (rosa, cian, morado, naranja) en toda la aplicación.
 // =============================================================================
 
-// Lienzo base
+// Lienzo base Dark Obsidian (#000000, #050506, #0B0D12)
 val MonolithBlack = Color(0xFF000000)
 val MonolithCanvas = Color(0xFF050506)
 
 // Superficies elevadas arquitectónicas
-val MonolithSurface = Color(0xFF0D0E12)
+val MonolithSurface = Color(0xFF0B0D12)
 val MonolithSurfaceActive = Color(0xFF15171D)
 val MonolithSelectedSurface = Color(0xFF171A21)
-val MonolithDockSurface = Color(0xFF111318)
-val MonolithBottomBar = Color(0xF008090C) // #08090C al 94%
+val MonolithDockSurface = Color(0xFF0B0D12)
+val MonolithBottomBar = Color(0xF0050506) // #050506 al 94%
+
+// Alias semánticos Dark Obsidian
+val DarkObsidianBlack = MonolithBlack
+val DarkObsidianCanvas = MonolithCanvas
+val DarkObsidianSurface = MonolithSurface
 
 // Bordes arquitectónicos y divisores
 val MonolithHairline = Color(0x14FFFFFF) // Color.White al 8% (0.75.dp)

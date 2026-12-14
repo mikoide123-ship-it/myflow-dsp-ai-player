@@ -45,7 +45,7 @@ import com.example.ui.theme.TitaniumAccent
 
 /**
  * Mini-Reproductor persistente Obsidian Monolith.
- * Superficie mate #111318 con borde hairline 0.75.dp, destello perimetral en rosa cuarzo,
+ * Superficie mate #0B0D12 con borde hairline 0.75.dp, destello perimetral en rosa cuarzo,
  * portada 42.dp, título limpio con marquee y barra de progreso titanio-rosa cuarzo.
  */
 @OptIn(ExperimentalFoundationApi::class)
@@ -105,8 +105,11 @@ fun MiniPlayerBar(
           )
           Text(
             text =
-              if (track.source == TrackSource.STREAM) "${track.artist} · En vivo"
-              else track.artist,
+              when {
+                track.source == TrackSource.STREAM -> "${track.artist} · En vivo"
+                track.album.isNotBlank() -> "${track.artist} · ${track.album}"
+                else -> track.artist
+              },
             style = MaterialTheme.typography.bodySmall,
             color = InkSecondary,
             maxLines = 1,

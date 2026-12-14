@@ -140,11 +140,12 @@ fun TrackArtwork(
     )
 
     // Si el archivo local cuenta con carátula embebida/URI, se superpone con transición suave
-    if (!track?.artworkUri.isNullOrBlank()) {
+    val artworkUri = track?.artworkUri?.takeIf { it.isNotBlank() }
+    if (artworkUri != null) {
       AsyncImage(
         model =
           ImageRequest.Builder(LocalContext.current)
-            .data(track?.artworkUri)
+            .data(artworkUri)
             .crossfade(true)
             .build(),
         contentDescription = description,

@@ -15,6 +15,7 @@ import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.audio.AudioOffloadSupport
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
@@ -50,12 +51,15 @@ import kotlinx.coroutines.launch
  *   restricciones ni timeouts de red.
  * - WakeLock local (`C.WAKE_MODE_LOCAL`), manejo de audio ruidoso y notificación en primer plano
  *   (`foregroundServiceType="mediaPlayback"`).
+ * - Exposición reactiva del `audioSessionId` de ExoPlayer vía [DspController] y extras de
+ *   [MediaSession] para futuros efectos DSP.
  */
 class ProMusicPlaybackService : MediaSessionService() {
 
   companion object {
     const val ACTION_APPLY_DSP = "com.example.promusic.ACTION_APPLY_DSP"
     const val ACTION_SET_SLEEP_TIMER = "com.example.promusic.ACTION_SET_SLEEP_TIMER"
+    const val ACTION_GET_AUDIO_SESSION_ID = "com.example.promusic.ACTION_GET_AUDIO_SESSION_ID"
 
     const val EXTRA_PRESET_ID = "extra_preset_id"
     const val EXTRA_BANDS = "extra_bands"
@@ -69,6 +73,7 @@ class ProMusicPlaybackService : MediaSessionService() {
     const val EXTRA_SLEEP_MINUTES = "extra_sleep_minutes"
     const val EXTRA_SLEEP_REMAINING_SEC = "extra_sleep_remaining_sec"
     const val EXTRA_SPATIALIZER_SUPPORTED = "extra_spatializer_supported"
+    const val EXTRA_AUDIO_SESSION_ID = "extra_audio_session_id"
 
     // Búfer PCM amplio para eliminar buffer underruns en dispositivos móviles físicos
     private const val MIN_PCM_BUFFER_DURATION_US = 250_000 // 250 ms (>= 220 ms)
@@ -91,6 +96,12 @@ class ProMusicPlaybackService : MediaSessionService() {
   private var sleepTimerJob: Job? = null
   private var sleepRemainingSec: Int? = null
   private var crossfadeMonitorJob: Job? = null
+  private var activeAudioSessionId: Int = 0
+
+  /**
+   * Devuelve el `audioSessionId` activo de ExoPlayer (o `0` si aún no está asignado).
+   */
+  fun currentAudioSessionId(): Int = activeAudioSessionId
 
   @OptIn(UnstableApi::class)
   override fun onCreate() {
@@ -181,6 +192,19 @@ class ProMusicPlaybackService : MediaSessionService() {
               .build()
         }
 
+    publishAudioSessionId(player.audioSessionId)
+
+    player.addAnalyticsListener(
+      object : AnalyticsListener {
+        override fun onAudioSessionIdChanged(
+          eventTime: AnalyticsListener.EventTime,
+          audioSessionId: Int,
+        ) {
+          publishAudioSessionId(audioSessionId)
+        }
+      }
+    )
+
     serviceScope.launch {
       latestDspSettings = settingsDataStore.dspSettings.first()
       player.pauseAtEndOfMediaItems = !latestDspSettings.gaplessEnabled
@@ -190,7 +214,12 @@ class ProMusicPlaybackService : MediaSessionService() {
 
     player.addListener(
       object : Player.Listener {
+        override fun onPlaybackStateChanged(playbackState: Int) {
+          publishAudioSessionId(player.audioSessionId)
+        }
+
         override fun onIsPlayingChanged(isPlaying: Boolean) {
+          publishAudioSessionId(player.audioSessionId)
           dspController.setPlaybackActive(isPlaying)
           if (isPlaying) {
             if (latestDspSettings.crossfadeSeconds > 0) {
@@ -222,6 +251,15 @@ class ProMusicPlaybackService : MediaSessionService() {
         .setSessionActivity(sessionActivityPendingIntent)
         .setCallback(SessionCallback())
         .build()
+    broadcastSessionExtras()
+  }
+
+  private fun publishAudioSessionId(rawSessionId: Int) {
+    val normalized = AudioSessionIdNormalizer.normalize(rawSessionId)
+    if (normalized == activeAudioSessionId) return
+    activeAudioSessionId = normalized
+    dspController.updateAudioSessionId(normalized)
+    broadcastSessionExtras()
   }
 
   /**
@@ -305,6 +343,7 @@ class ProMusicPlaybackService : MediaSessionService() {
       Bundle().apply {
         putInt(EXTRA_SLEEP_REMAINING_SEC, sleepRemainingSec ?: -1)
         putBoolean(EXTRA_SPATIALIZER_SUPPORTED, dspController.isHardwareSpatializerAvailable())
+        putInt(EXTRA_AUDIO_SESSION_ID, activeAudioSessionId)
       }
     mediaSession?.setSessionExtras(extras)
   }
@@ -318,12 +357,14 @@ class ProMusicPlaybackService : MediaSessionService() {
         MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon()
           .add(SessionCommand(ACTION_APPLY_DSP, Bundle.EMPTY))
           .add(SessionCommand(ACTION_SET_SLEEP_TIMER, Bundle.EMPTY))
+          .add(SessionCommand(ACTION_GET_AUDIO_SESSION_ID, Bundle.EMPTY))
           .build()
       return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
         .setAvailableSessionCommands(customCommands)
         .build()
     }
 
+    @OptIn(UnstableApi::class)
     override fun onCustomCommand(
       session: MediaSession,
       controller: MediaSession.ControllerInfo,
@@ -371,6 +412,11 @@ class ProMusicPlaybackService : MediaSessionService() {
           val mins = args.getInt(EXTRA_SLEEP_MINUTES, 0)
           updateSleepTimer(mins)
         }
+        ACTION_GET_AUDIO_SESSION_ID -> {
+          publishAudioSessionId(player.audioSessionId)
+          val resultBundle = Bundle().apply { putInt(EXTRA_AUDIO_SESSION_ID, activeAudioSessionId) }
+          return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS, resultBundle))
+        }
       }
       return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
     }
@@ -388,6 +434,8 @@ class ProMusicPlaybackService : MediaSessionService() {
 
   override fun onDestroy() {
     dspController.setPlaybackActive(false)
+    dspController.updateAudioSessionId(0)
+    activeAudioSessionId = 0
     crossfadeMonitorJob?.cancel()
     sleepTimerJob?.cancel()
     serviceScope.cancel()

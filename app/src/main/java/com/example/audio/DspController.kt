@@ -33,7 +33,20 @@ data class DspTelemetryState(
   val isLimiterActive: Boolean = false,
   val gainReductionDb: Float = 0f,
   val activeHeadroomDb: Float = 0f,
+  val activeAudioSessionId: Int = 0,
 )
+
+/**
+ * Normaliza el audioSessionId reportado por ExoPlayer/AudioTrack (descarta C.AUDIO_SESSION_ID_UNSET o <= 0).
+ */
+object AudioSessionIdNormalizer {
+  fun normalize(rawSessionId: Int): Int =
+    if (rawSessionId > 0 && rawSessionId != androidx.media3.common.C.AUDIO_SESSION_ID_UNSET) {
+      rawSessionId
+    } else {
+      0
+    }
+}
 
 /**
  * Puente reactivo (StateFlow) entre el procesador de tiempo real [ImmersiveDspAudioProcessor],
@@ -49,6 +62,9 @@ class DspController private constructor(private val appContext: Context) {
 
   private val isPlayingFlow = MutableStateFlow(false)
 
+  private val _audioSessionId = MutableStateFlow(0)
+  val audioSessionId: StateFlow<Int> = _audioSessionId.asStateFlow()
+
   private val _telemetry = MutableStateFlow(DspTelemetryState())
   val telemetry: StateFlow<DspTelemetryState> = _telemetry.asStateFlow()
 
@@ -59,6 +75,20 @@ class DspController private constructor(private val appContext: Context) {
 
   init {
     startTelemetryPolling()
+  }
+
+  /**
+   * Publica el audioSessionId activo de ExoPlayer para que futuros módulos DSP o AudioEffects
+   * nativos puedan acoplarse directamente a la sesión de salida.
+   */
+  fun updateAudioSessionId(rawSessionId: Int) {
+    val normalized = AudioSessionIdNormalizer.normalize(rawSessionId)
+    if (_audioSessionId.value != normalized) {
+      _audioSessionId.value = normalized
+    }
+    if (_telemetry.value.activeAudioSessionId != normalized) {
+      _telemetry.value = _telemetry.value.copy(activeAudioSessionId = normalized)
+    }
   }
 
   /**
@@ -210,6 +240,7 @@ class DspController private constructor(private val appContext: Context) {
                 isLimiterActive = limiterActive,
                 gainReductionDb = nextGainReductionDb,
                 activeHeadroomDb = audioProcessor.telemetryHeadroomDb,
+                activeAudioSessionId = _audioSessionId.value,
               )
 
             delay(TELEMETRY_POLL_INTERVAL_MS)
