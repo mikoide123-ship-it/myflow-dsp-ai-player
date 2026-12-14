@@ -28,6 +28,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -39,83 +40,152 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.audio.DspPresets
+import com.example.ui.theme.DarkObsidianCanvas
+import com.example.ui.theme.DarkObsidianSurface
 import com.example.ui.theme.InkPrimary
 import com.example.ui.theme.InkSecondary
 import com.example.ui.theme.InkTertiary
 import com.example.ui.theme.IvoryAccent
 import com.example.ui.theme.MonolithGuideLine
 import com.example.ui.theme.MonolithHairline
-import com.example.ui.theme.MonolithSurface
+import com.example.ui.theme.RoseQuartz
 import com.example.ui.theme.SectionOverlineStyle
 import com.example.ui.theme.TitaniumAccent
+import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
- * Ecualizador gráfico de 10 bandas Obsidian Monolith con curva Bézier en blanco marfil
- * y relleno translúcido de titanio metálico sobre grafito profundo (#0D0E12).
+ * Ecualizador gráfico de 10 bandas Dark Obsidian (#0B0D12 / #050506) con sliders verticales
+ * precisos por banda (resolución 0.5 dB, doble toque a 0 dB) y curva Bézier en blanco marfil.
  */
 @Composable
 fun EqualizerCanvas(
   bandLevelsMb: List<Int>,
   onUpdateBand: (Int, Int) -> Unit,
+  enabled: Boolean = true,
   modifier: Modifier = Modifier,
 ) {
   val bands = if (bandLevelsMb.size == 10) bandLevelsMb else List(10) { 0 }
   var draggingIndex by remember { mutableIntStateOf(-1) }
-  val compactFreqLabels = listOf("31", "62", "125", "250", "500", "1k", "2k", "4k", "8k", "16k")
+  val freqLabels = DspPresets.bandLabelsWithUnit
+
+  fun snapMillibels(rawMb: Float): Int {
+    val snapped = ((rawMb / 50f).roundToInt() * 50).coerceIn(-1200, 1200)
+    return if (abs(snapped) < 50) 0 else snapped
+  }
 
   Column(
     modifier =
       modifier
         .fillMaxWidth()
         .clip(RoundedCornerShape(16.dp))
-        .background(MonolithSurface)
+        .background(DarkObsidianSurface)
         .border(0.75.dp, MonolithHairline, RoundedCornerShape(16.dp))
-        .padding(horizontal = 14.dp, vertical = 16.dp)
+        .padding(horizontal = 12.dp, vertical = 16.dp)
   ) {
     Row(
-      modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
+      modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
       horizontalArrangement = Arrangement.SpaceBetween,
       verticalAlignment = Alignment.CenterVertically,
     ) {
       Text(
-        text = "ECUALIZADOR",
+        text = "ECUALIZADOR 10 BANDAS",
         style = SectionOverlineStyle,
       )
       Text(
         text =
-          if (draggingIndex in 0..9) {
-            val db = (bands[draggingIndex] / 100f)
-            val sign = if (db > 0f) "+" else ""
-            "$sign${String.format("%.1f", db)} dB"
-          } else {
-            "Graves · Medios · Agudos"
+          when {
+            !enabled -> "Bypass activo"
+            draggingIndex in 0..9 -> {
+              val db = bands[draggingIndex] / 100f
+              val formatted = String.format(Locale.US, "%+.1f dB", db)
+              "${freqLabels[draggingIndex]} · $formatted"
+            }
+            else -> "±12 dB · Doble toque = 0"
           },
         style = MaterialTheme.typography.bodySmall,
-        color = if (draggingIndex >= 0) InkPrimary else InkTertiary,
+        color =
+          when {
+            !enabled -> InkTertiary
+            draggingIndex >= 0 -> RoseQuartz
+            else -> InkSecondary
+          },
+        fontWeight = if (draggingIndex >= 0) FontWeight.SemiBold else FontWeight.Normal,
       )
     }
 
-    Spacer(modifier = Modifier.height(14.dp))
+    Spacer(modifier = Modifier.height(12.dp))
 
+    // Lecturas numéricas precisas por banda en dB
     Row(
-      modifier = Modifier.fillMaxWidth().height(190.dp),
+      modifier =
+        Modifier.fillMaxWidth()
+          .padding(start = 28.dp, end = 2.dp)
+          .alpha(if (enabled) 1f else 0.45f)
+    ) {
+      bands.forEachIndexed { idx, mb ->
+        val db = mb / 100f
+        val text =
+          when {
+            mb == 0 -> "0.0"
+            mb > 0 -> String.format(Locale.US, "+%.1f", db)
+            else -> String.format(Locale.US, "%.1f", db)
+          }
+        Text(
+          text = text,
+          fontSize = 8.5.sp,
+          fontWeight = if (draggingIndex == idx) FontWeight.SemiBold else FontWeight.Medium,
+          color =
+            when {
+              draggingIndex == idx -> InkPrimary
+              mb != 0 -> TitaniumAccent
+              else -> InkTertiary
+            },
+          textAlign = TextAlign.Center,
+          maxLines = 1,
+          softWrap = false,
+          modifier = Modifier.weight(1f).testTag("eq_band_value_$idx"),
+        )
+      }
+    }
+
+    Spacer(modifier = Modifier.height(6.dp))
+
+    // Lienzo empotrado Dark Obsidian (#050506) con escala dB + curva Bézier + 10 faders verticales
+    Row(
+      modifier =
+        Modifier.fillMaxWidth()
+          .height(210.dp)
+          .clip(RoundedCornerShape(12.dp))
+          .background(DarkObsidianCanvas)
+          .border(0.75.dp, MonolithHairline, RoundedCornerShape(12.dp))
+          .padding(horizontal = 6.dp, vertical = 4.dp)
+          .alpha(if (enabled) 1f else 0.42f),
       verticalAlignment = Alignment.CenterVertically,
     ) {
       Column(
-        modifier = Modifier.width(24.dp).fillMaxHeight().padding(vertical = 10.dp),
+        modifier = Modifier.width(22.dp).fillMaxHeight().padding(vertical = 12.dp),
         verticalArrangement = Arrangement.SpaceBetween,
         horizontalAlignment = Alignment.End,
       ) {
-        Text("+12", fontSize = 10.sp, color = InkTertiary)
-        Text("0", fontSize = 10.sp, color = InkSecondary)
-        Text("-12", fontSize = 10.sp, color = InkTertiary)
+        Text("+12", fontSize = 9.sp, color = InkTertiary)
+        Text("0", fontSize = 9.sp, color = InkSecondary, fontWeight = FontWeight.Medium)
+        Text("-12", fontSize = 9.sp, color = InkTertiary)
       }
 
-      Spacer(modifier = Modifier.width(6.dp))
+      Spacer(modifier = Modifier.width(4.dp))
 
       Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
         Canvas(modifier = Modifier.fillMaxSize()) {
@@ -129,10 +199,10 @@ fun EqualizerCanvas(
             idx,
             y ->
             drawLine(
-              color = if (idx == 2) Color.White.copy(alpha = 0.14f) else MonolithGuideLine,
+              color = if (idx == 2) Color.White.copy(alpha = 0.16f) else MonolithGuideLine,
               start = Offset(0f, y),
               end = Offset(size.width, y),
-              strokeWidth = 0.5.dp.toPx(),
+              strokeWidth = if (idx == 2) 0.8.dp.toPx() else 0.5.dp.toPx(),
             )
           }
 
@@ -169,7 +239,7 @@ fun EqualizerCanvas(
               path = fillPath,
               brush =
                 Brush.verticalGradient(
-                  colors = listOf(TitaniumAccent.copy(alpha = 0.16f), Color.Transparent),
+                  colors = listOf(TitaniumAccent.copy(alpha = 0.14f), Color.Transparent),
                   startY = topY,
                   endY = botY,
                 ),
@@ -177,8 +247,8 @@ fun EqualizerCanvas(
 
             drawPath(
               path = curvePath,
-              color = IvoryAccent.copy(alpha = 0.92f),
-              style = Stroke(width = 1.8.dp.toPx(), cap = StrokeCap.Round),
+              color = IvoryAccent.copy(alpha = 0.88f),
+              style = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round),
             )
           }
         }
@@ -187,21 +257,40 @@ fun EqualizerCanvas(
           bands.forEachIndexed { index, millibels ->
             val isDragging = draggingIndex == index
             val frac = ((millibels + 1200f) / 2400f).coerceIn(0f, 1f)
+            val freqLabel = freqLabels[index]
+            val gainDbText = String.format(Locale.US, "%+.1f dB", millibels / 100f)
 
             Canvas(
               modifier =
                 Modifier.weight(1f)
                   .fillMaxHeight()
                   .testTag("eq_band_$index")
-                  .pointerInput(index) {
-                    detectTapGestures { offset ->
-                      val padV = 14.dp.toPx()
-                      val trackH = (size.height - padV * 2).coerceAtLeast(10f)
-                      val nextFrac = (1f - ((offset.y - padV) / trackH)).coerceIn(0f, 1f)
-                      onUpdateBand(index, ((nextFrac * 2400f) - 1200f).roundToInt())
+                  .semantics {
+                    contentDescription = "Banda $freqLabel"
+                    stateDescription = gainDbText
+                    progressBarRangeInfo = ProgressBarRangeInfo(millibels.toFloat(), -1200f..1200f)
+                    if (enabled) {
+                      setProgress { targetValue ->
+                        val snapped = snapMillibels(targetValue)
+                        onUpdateBand(index, snapped)
+                        true
+                      }
                     }
                   }
-                  .pointerInput(index) {
+                  .pointerInput(index, enabled) {
+                    if (!enabled) return@pointerInput
+                    detectTapGestures(
+                      onDoubleTap = { onUpdateBand(index, 0) },
+                      onTap = { offset ->
+                        val padV = 14.dp.toPx()
+                        val trackH = (size.height - padV * 2).coerceAtLeast(10f)
+                        val nextFrac = (1f - ((offset.y - padV) / trackH)).coerceIn(0f, 1f)
+                        onUpdateBand(index, snapMillibels((nextFrac * 2400f) - 1200f))
+                      },
+                    )
+                  }
+                  .pointerInput(index, enabled) {
+                    if (!enabled) return@pointerInput
                     detectVerticalDragGestures(
                       onDragStart = { draggingIndex = index },
                       onDragEnd = { draggingIndex = -1 },
@@ -211,16 +300,18 @@ fun EqualizerCanvas(
                       val padV = 14.dp.toPx()
                       val trackH = (size.height - padV * 2).coerceAtLeast(10f)
                       val nextFrac = (1f - ((change.position.y - padV) / trackH)).coerceIn(0f, 1f)
-                      onUpdateBand(index, ((nextFrac * 2400f) - 1200f).roundToInt())
+                      onUpdateBand(index, snapMillibels((nextFrac * 2400f) - 1200f))
                     }
                   }
             ) {
               val cx = size.width * 0.5f
               val padV = 14.dp.toPx()
               val trackH = (size.height - padV * 2).coerceAtLeast(10f)
-              val trackW = 2.5.dp.toPx()
+              val trackW = 3.dp.toPx()
+              val midY = padV + trackH * 0.5f
               val thumbY = padV + (1f - frac) * trackH
 
+              // Carril vertical inactivo
               drawRoundRect(
                 color = Color.White.copy(alpha = 0.08f),
                 topLeft = Offset(cx - trackW * 0.5f, padV),
@@ -228,17 +319,35 @@ fun EqualizerCanvas(
                 cornerRadius = CornerRadius(trackW, trackW),
               )
 
+              // Segmento activo desde la línea central de 0 dB hasta el fader
+              val activeTop = minOf(midY, thumbY)
+              val activeHeight = abs(thumbY - midY)
+              if (activeHeight > 1f) {
+                drawRoundRect(
+                  color =
+                    when {
+                      isDragging -> RoseQuartz
+                      millibels > 0 -> IvoryAccent.copy(alpha = 0.85f)
+                      else -> TitaniumAccent.copy(alpha = 0.72f)
+                    },
+                  topLeft = Offset(cx - trackW * 0.5f, activeTop),
+                  size = Size(trackW, activeHeight),
+                  cornerRadius = CornerRadius(trackW, trackW),
+                )
+              }
+
               if (isDragging) {
                 drawCircle(
-                  color = IvoryAccent.copy(alpha = 0.18f),
+                  color = RoseQuartz.copy(alpha = 0.24f),
                   radius = 11.dp.toPx(),
                   center = Offset(cx, thumbY),
                 )
               }
 
+              // Perilla táctil de precisión
               drawCircle(
                 color = if (isDragging) Color.White else IvoryAccent,
-                radius = if (isDragging) 6.dp.toPx() else 4.5.dp.toPx(),
+                radius = if (isDragging) 6.dp.toPx() else 4.75.dp.toPx(),
                 center = Offset(cx, thumbY),
               )
             }
@@ -247,17 +356,25 @@ fun EqualizerCanvas(
       }
     }
 
-    Spacer(modifier = Modifier.height(6.dp))
+    Spacer(modifier = Modifier.height(8.dp))
 
-    Row(modifier = Modifier.fillMaxWidth().padding(start = 30.dp)) {
-      compactFreqLabels.forEachIndexed { idx, label ->
+    // Etiquetas exactas de frecuencia de las 10 bandas (31Hz .. 16kHz)
+    Row(
+      modifier =
+        Modifier.fillMaxWidth()
+          .padding(start = 28.dp, end = 2.dp)
+          .alpha(if (enabled) 1f else 0.55f)
+    ) {
+      freqLabels.forEachIndexed { idx, label ->
         Text(
           text = label,
-          fontSize = 10.sp,
-          color = if (draggingIndex == idx) InkPrimary else InkTertiary,
+          fontSize = 8.5.sp,
+          fontWeight = if (draggingIndex == idx) FontWeight.SemiBold else FontWeight.Normal,
+          color = if (draggingIndex == idx) InkPrimary else InkSecondary,
           textAlign = TextAlign.Center,
           maxLines = 1,
-          modifier = Modifier.weight(1f),
+          softWrap = false,
+          modifier = Modifier.weight(1f).testTag("eq_band_label_$idx"),
         )
       }
     }
@@ -265,7 +382,8 @@ fun EqualizerCanvas(
 }
 
 /**
- * Slider horizontal Obsidian Monolith en titanio metálico con perilla circular marfil.
+ * Slider horizontal Obsidian Monolith en titanio metálico con perilla circular marfil
+ * y semántica completa de accesibilidad/pruebas.
  */
 @Composable
 fun ObsidianSlider(
@@ -286,6 +404,16 @@ fun ObsidianSlider(
       modifier
         .fillMaxWidth()
         .height(30.dp)
+        .semantics {
+          progressBarRangeInfo = ProgressBarRangeInfo(value.coerceIn(valueRange), valueRange)
+          if (enabled) {
+            setProgress { target ->
+              onValueChange(target.coerceIn(valueRange))
+              onValueChangeFinished()
+              true
+            }
+          }
+        }
         .pointerInput(enabled, valueRange) {
           if (!enabled) return@pointerInput
           detectTapGestures { offset ->

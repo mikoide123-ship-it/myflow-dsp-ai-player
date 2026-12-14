@@ -375,6 +375,10 @@ fun ProMusicApp(viewModel: ProMusicViewModel = viewModel()) {
                 onSetAutoPreAmpEnabled = viewModel::setAutoPreAmpEnabled,
                 onSetCrossfadeSeconds = viewModel::setCrossfadeSeconds,
                 onSetGaplessEnabled = viewModel::setGaplessEnabled,
+                onSetDspEnabled = viewModel::setDspEnabled,
+                onSetEqEnabled = viewModel::setEqEnabled,
+                onSetBassBoostEnabled = viewModel::setBassBoostEnabled,
+                onResetEqToFlat = viewModel::resetEqToFlat,
               )
             }
 

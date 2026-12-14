@@ -236,17 +236,19 @@ fun NowPlayingScreen(
   val isLiveStream = track?.source == TrackSource.STREAM
 
   val isSoundCustomActive =
-    uiState.dspSettings.spatialSurroundEnabled ||
-      uiState.dspSettings.bassBoostStrength > 0 ||
-      uiState.dspSettings.bandLevelsMb.any { it != 0 }
+    uiState.dspSettings.dspEnabled &&
+      (uiState.dspSettings.spatialSurroundEnabled ||
+        (uiState.dspSettings.bassBoostEnabled && uiState.dspSettings.bassBoostStrength > 0) ||
+        (uiState.dspSettings.eqEnabled && uiState.dspSettings.bandLevelsMb.any { it != 0 }))
 
   val activePreset =
     uiState.eqPresets.firstOrNull { it.id == uiState.dspSettings.activePresetId }
   val activeProfileName =
     when {
+      !uiState.dspSettings.dspEnabled -> "DSP Bypass"
       activePreset != null -> cleanPresetDisplayName(activePreset)
       uiState.dspSettings.activePresetId == "manual" -> "Personalizado"
-      else -> "Equilibrado"
+      else -> "Flat"
     }
 
   Box(modifier = modifier.fillMaxSize().background(MonolithBlack)) {
@@ -732,8 +734,8 @@ fun NowPlayingScreen(
                 text =
                   buildString {
                     append(if (isLiveStream) "En vivo" else activeProfileName)
-                    if (uiState.dspSettings.spatialSurroundEnabled) {
-                      append(" · Envolvente")
+                    if (uiState.dspSettings.dspEnabled && uiState.dspSettings.spatialSurroundEnabled) {
+                      append(" · THX 360°")
                     }
                   },
                 fontFamily = FontFamily.SansSerif,
@@ -922,7 +924,7 @@ fun NowPlayingScreen(
           )
           DockUtilityItem(
             icon = Icons.Filled.GraphicEq,
-            label = "Sonido",
+            label = "DSP",
             active = false,
             showDot = isSoundCustomActive,
             onClick = onOpenStudio,

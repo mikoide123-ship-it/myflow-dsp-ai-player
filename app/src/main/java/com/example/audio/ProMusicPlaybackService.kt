@@ -61,10 +61,13 @@ class ProMusicPlaybackService : MediaSessionService() {
     const val ACTION_SET_SLEEP_TIMER = "com.example.promusic.ACTION_SET_SLEEP_TIMER"
     const val ACTION_GET_AUDIO_SESSION_ID = "com.example.promusic.ACTION_GET_AUDIO_SESSION_ID"
 
+    const val EXTRA_DSP_ENABLED = "extra_dsp_enabled"
+    const val EXTRA_EQ_ENABLED = "extra_eq_enabled"
     const val EXTRA_PRESET_ID = "extra_preset_id"
     const val EXTRA_BANDS = "extra_bands"
     const val EXTRA_PRE_AMP_DB = "extra_pre_amp_db"
     const val EXTRA_AUTO_PRE_AMP = "extra_auto_pre_amp"
+    const val EXTRA_BASS_BOOST_ENABLED = "extra_bass_boost_enabled"
     const val EXTRA_BASS_BOOST = "extra_bass_boost"
     const val EXTRA_SPATIAL_ENABLED = "extra_spatial_enabled"
     const val EXTRA_SPATIAL_STRENGTH = "extra_spatial_strength"
@@ -373,10 +376,14 @@ class ProMusicPlaybackService : MediaSessionService() {
     ): ListenableFuture<SessionResult> {
       when (customCommand.customAction) {
         ACTION_APPLY_DSP -> {
+          val dspEnabled = args.getBoolean(EXTRA_DSP_ENABLED, latestDspSettings.dspEnabled)
+          val eqEnabled = args.getBoolean(EXTRA_EQ_ENABLED, latestDspSettings.eqEnabled)
           val presetId = args.getString(EXTRA_PRESET_ID) ?: latestDspSettings.activePresetId
           val bands = args.getIntArray(EXTRA_BANDS)?.toList() ?: latestDspSettings.bandLevelsMb
           val preAmpDb = args.getFloat(EXTRA_PRE_AMP_DB, latestDspSettings.preAmpDb)
           val autoPreAmp = args.getBoolean(EXTRA_AUTO_PRE_AMP, latestDspSettings.autoPreAmpEnabled)
+          val bassEnabled =
+            args.getBoolean(EXTRA_BASS_BOOST_ENABLED, latestDspSettings.bassBoostEnabled)
           val bass = args.getInt(EXTRA_BASS_BOOST, latestDspSettings.bassBoostStrength)
           val spatialEnabled =
             args.getBoolean(EXTRA_SPATIAL_ENABLED, latestDspSettings.spatialSurroundEnabled)
@@ -387,10 +394,13 @@ class ProMusicPlaybackService : MediaSessionService() {
 
           latestDspSettings =
             latestDspSettings.copy(
+              dspEnabled = dspEnabled,
+              eqEnabled = eqEnabled,
               activePresetId = presetId,
               bandLevelsMb = bands,
               preAmpDb = preAmpDb,
               autoPreAmpEnabled = autoPreAmp,
+              bassBoostEnabled = bassEnabled,
               bassBoostStrength = bass,
               spatialSurroundEnabled = spatialEnabled,
               spatialStrength = spatialStrength,
@@ -434,7 +444,7 @@ class ProMusicPlaybackService : MediaSessionService() {
 
   override fun onDestroy() {
     dspController.setPlaybackActive(false)
-    dspController.updateAudioSessionId(0)
+    dspController.releaseSessionEffects()
     activeAudioSessionId = 0
     crossfadeMonitorJob?.cancel()
     sleepTimerJob?.cancel()

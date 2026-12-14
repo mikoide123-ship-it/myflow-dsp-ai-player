@@ -85,9 +85,10 @@ fun AudioQualityBottomSheet(
   val activePreset = eqPresets.firstOrNull { it.id == dspSettings.activePresetId }
   val activePresetName =
     when {
+      !dspSettings.dspEnabled -> "DSP Bypass"
       activePreset != null -> cleanPresetDisplayName(activePreset)
       dspSettings.activePresetId == "manual" -> "Personalizado"
-      else -> "Equilibrado"
+      else -> "Flat"
     }
 
   ModalBottomSheet(
@@ -132,19 +133,20 @@ fun AudioQualityBottomSheet(
       HorizontalDivider(thickness = 0.75.dp, color = MonolithDivider)
 
       val spatialSummary =
-        if (dspSettings.spatialSurroundEnabled) {
-          "Sonido envolvente al ${dspSettings.spatialStrength / 10}%"
-        } else {
-          "Estéreo natural"
+        when {
+          !dspSettings.dspEnabled -> "Motor DSP en bypass"
+          dspSettings.spatialSurroundEnabled ->
+            "Virtualizer THX 360° al ${dspSettings.spatialStrength / 10}%"
+          else -> "Estéreo natural"
         }
       val bassSummary =
-        if (dspSettings.bassBoostStrength > 0) {
-          " · Graves al ${dspSettings.bassBoostStrength / 10}%"
+        if (dspSettings.dspEnabled && dspSettings.bassBoostEnabled && dspSettings.bassBoostStrength > 0) {
+          " · Bass Boost al ${dspSettings.bassBoostStrength / 10}%"
         } else {
           ""
         }
       val protectionSummary =
-        if (dspTelemetry.isLimiterActive) " · Control dinámico activo" else ""
+        if (dspSettings.dspEnabled && dspTelemetry.isLimiterActive) " · Limitador activo" else ""
 
       SoundDetailRow(
         icon = Icons.Outlined.SurroundSound,

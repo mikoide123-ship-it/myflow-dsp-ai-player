@@ -82,9 +82,13 @@ class ImmersiveDspAudioProcessor : BaseAudioProcessor() {
   private val anyFilterDirty = AtomicBoolean(true)
   private val headroomDirty = AtomicBoolean(true)
 
+  @Volatile private var targetDspEnabled: Boolean = true
+  @Volatile private var targetEqEnabled: Boolean = true
+
   @Volatile private var targetPreAmpDb: Float = 0.0f
   @Volatile private var targetAutoPreAmpEnabled: Boolean = true
 
+  @Volatile private var targetBassBoostEnabled: Boolean = true
   @Volatile private var targetBassBoostAmount: Float = 0.25f
   @Volatile private var bassDirty: Boolean = true
 
@@ -97,9 +101,13 @@ class ImmersiveDspAudioProcessor : BaseAudioProcessor() {
   @Volatile private var targetTransitionGain: Float = 1.0f
 
   // --- Copias locales al hilo de audio (evita cientos de miles de lecturas @Volatile por segundo) ---
+  private var localTargetDspEnabled: Boolean = true
+  private var localTargetDspMix: Float = 1.0f
+  private var localTargetEqEnabled: Boolean = true
   private var localTargetPreAmpDb: Float = 0.0f
   private var localTargetAutoPreAmpEnabled: Boolean = true
   private var localTargetTransitionGain: Float = 1.0f
+  private var localTargetBassEnabled: Boolean = true
   private var localTargetBassAmount: Float = 0.25f
   private var localTargetSpatialEnabled: Boolean = true
   private var localTargetSpatialMix: Float = 1.0f
@@ -116,6 +124,7 @@ class ImmersiveDspAudioProcessor : BaseAudioProcessor() {
   private var limiterReleaseCoeff: Float = 0.0004f
 
   private val currentBandGainsDb = FloatArray(10) { 0f }
+  private var smoothedDspMix: Float = 1.0f
   private var smoothedPreGain: Float = 1.0f
   private var smoothedTransitionGain: Float = 1.0f
   private var smoothedBassAmount: Float = 0.25f
@@ -248,8 +257,63 @@ class ImmersiveDspAudioProcessor : BaseAudioProcessor() {
     }
   }
 
+  val isDspEnabled: Boolean
+    get() = targetDspEnabled
+
+  val isEqEnabled: Boolean
+    get() = targetEqEnabled
+
+  val isBassBoostEnabled: Boolean
+    get() = targetBassBoostEnabled
+
+  val isVirtualizerEnabled: Boolean
+    get() = targetSpatialEnabled
+
+  fun copyTargetBandGainsDb(dest: FloatArray) {
+    val count = min(10, dest.size)
+    for (i in 0 until count) {
+      dest[i] = targetBandGainsDb[i]
+    }
+  }
+
   /**
-   * Actualiza parámetros psicoacústicos de Sub-Bass, Espacial 360°, Crossfeed y Aire Hi-Res.
+   * Activa o realiza bypass suave sin clics del motor DSP completo (Master DSP).
+   */
+  fun setDspEnabled(enabled: Boolean) {
+    if (targetDspEnabled != enabled) {
+      targetDspEnabled = enabled
+      headroomDirty.set(true)
+    }
+  }
+
+  /**
+   * Activa o desactiva el banco de ecualización de 10 bandas preservando la curva configurada.
+   */
+  fun setEqEnabled(enabled: Boolean) {
+    if (targetEqEnabled != enabled) {
+      targetEqEnabled = enabled
+      for (i in 0 until 10) {
+        bandDirtyFlags[i] = true
+      }
+      anyFilterDirty.set(true)
+      headroomDirty.set(true)
+    }
+  }
+
+  /**
+   * Activa o desactiva la etapa de Bass Boost preservando la intensidad configurada.
+   */
+  fun setBassBoostEnabled(enabled: Boolean) {
+    if (targetBassBoostEnabled != enabled) {
+      targetBassBoostEnabled = enabled
+      bassDirty = true
+      anyFilterDirty.set(true)
+      headroomDirty.set(true)
+    }
+  }
+
+  /**
+   * Actualiza parámetros psicoacústicos de Sub-Bass, Espacial 360° / Virtualizer, Crossfeed y Aire Hi-Res.
    */
   fun setSpatialAndBassParams(
     bassBoostAmount: Float,
@@ -257,6 +321,7 @@ class ImmersiveDspAudioProcessor : BaseAudioProcessor() {
     spatialWidth: Float,
     crossfeedAmount: Float = 0.11f,
     airExtraDb: Float = 0.0f,
+    bassBoostEnabled: Boolean = bassBoostAmount > 0.001f,
   ) {
     val cleanBass = bassBoostAmount.coerceIn(0f, 1f)
     val cleanWidth = spatialWidth.coerceIn(0f, 1f)
@@ -264,7 +329,8 @@ class ImmersiveDspAudioProcessor : BaseAudioProcessor() {
     var filterChanged = false
     var headroomChanged = false
 
-    if (abs(targetBassBoostAmount - cleanBass) > 0.001f) {
+    if (targetBassBoostEnabled != bassBoostEnabled || abs(targetBassBoostAmount - cleanBass) > 0.001f) {
+      targetBassBoostEnabled = bassBoostEnabled
       targetBassBoostAmount = cleanBass
       bassDirty = true
       filterChanged = true
@@ -376,12 +442,13 @@ class ImmersiveDspAudioProcessor : BaseAudioProcessor() {
     erTap2R = ((sr * 0.0178).toInt()).coerceIn(24, erBufSize - 4)
     erTap3R = ((sr * 0.0239).toInt()).coerceIn(32, erBufSize - 4)
 
+    snapshotControlTargets()
     for (i in 0 until 10) {
-      currentBandGainsDb[i] = targetBandGainsDb[i]
+      currentBandGainsDb[i] = if (localTargetEqEnabled) targetBandGainsDb[i] else 0f
       bandDirtyFlags[i] = true
     }
-    snapshotControlTargets()
-    smoothedBassAmount = localTargetBassAmount
+    smoothedDspMix = localTargetDspMix
+    smoothedBassAmount = if (localTargetBassEnabled) localTargetBassAmount else 0f
     smoothedSpatialMix = localTargetSpatialMix
     smoothedSpatialWidth = localTargetSpatialWidth
     smoothedCrossfeed = localTargetCrossfeed
@@ -438,10 +505,16 @@ class ImmersiveDspAudioProcessor : BaseAudioProcessor() {
   }
 
   private fun snapshotControlTargets() {
+    val dspOn = targetDspEnabled
+    localTargetDspEnabled = dspOn
+    localTargetDspMix = if (dspOn) 1.0f else 0.0f
+    localTargetEqEnabled = targetEqEnabled
     localTargetPreAmpDb = targetPreAmpDb
     localTargetAutoPreAmpEnabled = targetAutoPreAmpEnabled
     localTargetTransitionGain = targetTransitionGain
-    localTargetBassAmount = targetBassBoostAmount
+    val bassOn = targetBassBoostEnabled
+    localTargetBassEnabled = bassOn
+    localTargetBassAmount = if (bassOn) targetBassBoostAmount else 0.0f
     val spatialOn = targetSpatialEnabled
     localTargetSpatialEnabled = spatialOn
     localTargetSpatialMix = if (spatialOn) 1.0f else 0.0f
@@ -534,12 +607,22 @@ class ImmersiveDspAudioProcessor : BaseAudioProcessor() {
 
     // Suavizado exponencial por muestra (one-pole ~12 ms) sin lecturas @Volatile ni math costosa
     val alpha = smoothAlpha
+    smoothedDspMix += (localTargetDspMix - smoothedDspMix) * alpha
     smoothedPreGain += (cachedTargetHeadroomLinear - smoothedPreGain) * alpha
     smoothedTransitionGain += (localTargetTransitionGain - smoothedTransitionGain) * alpha
     smoothedBassAmount += (localTargetBassAmount - smoothedBassAmount) * alpha
     smoothedSpatialMix += (localTargetSpatialMix - smoothedSpatialMix) * alpha
     smoothedSpatialWidth += (localTargetSpatialWidth - smoothedSpatialWidth) * alpha
     smoothedCrossfeed += (localTargetCrossfeed - smoothedCrossfeed) * alpha
+
+    val dryBypassL = rawL * smoothedTransitionGain
+    val dryBypassR = rawR * smoothedTransitionGain
+    if (smoothedDspMix <= 0.001f) {
+      frameOutL = dryBypassL
+      frameOutR = dryBypassR
+      accumulateTelemetry(dryBypassL, dryBypassR)
+      return
+    }
 
     // =========================================================================
     // ETAPA 1: Control de Ganancia y Auto-Headroom + Crossfade suave
@@ -707,9 +790,18 @@ class ImmersiveDspAudioProcessor : BaseAudioProcessor() {
       meterLimiterHit = true
     }
 
+    if (smoothedDspMix < 0.999f) {
+      val invDsp = 1.0f - smoothedDspMix
+      left = dryBypassL * invDsp + left * smoothedDspMix
+      right = dryBypassR * invDsp + right * smoothedDspMix
+    }
+
     frameOutL = left
     frameOutR = right
+    accumulateTelemetry(left, right)
+  }
 
+  private fun accumulateTelemetry(left: Float, right: Float) {
     // --- Acumulación de telemetría primitiva (publicada cada 2048 muestras, Zero-Allocation) ---
     meterAccumSqL += (left * left).toDouble()
     meterAccumSqR += (right * right).toDouble()
@@ -747,10 +839,18 @@ class ImmersiveDspAudioProcessor : BaseAudioProcessor() {
    * para preservar headroom real antes de la etapa de limitación.
    */
   private fun recomputeTargetHeadroom() {
+    if (!localTargetDspEnabled) {
+      telemetryHeadroomDb = 0.0f
+      cachedTargetHeadroomLinear = 1.0f
+      return
+    }
+
     var maxPosBandDb = 0f
-    for (i in 0 until 10) {
-      val g = currentBandGainsDb[i]
-      if (g > maxPosBandDb) maxPosBandDb = g
+    if (localTargetEqEnabled) {
+      for (i in 0 until 10) {
+        val g = currentBandGainsDb[i]
+        if (g > maxPosBandDb) maxPosBandDb = g
+      }
     }
 
     val autoCompDb =
@@ -779,7 +879,7 @@ class ImmersiveDspAudioProcessor : BaseAudioProcessor() {
 
     // 1. Bandas de EQ con dirty-flag activo o en rampa de suavizado
     for (i in 0 until 10) {
-      val target = targetBandGainsDb[i]
+      val target = if (localTargetEqEnabled) targetBandGainsDb[i] else 0.0f
       val diff = target - currentBandGainsDb[i]
       if (forceAll || bandDirtyFlags[i] || abs(diff) > 0.015f) {
         val nextGain =

@@ -28,7 +28,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.outlined.BluetoothAudio
+import androidx.compose.material.icons.outlined.Equalizer
+import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.Headphones
+import androidx.compose.material.icons.outlined.PowerSettingsNew
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.SpatialAudioOff
 import androidx.compose.material.icons.outlined.Speaker
@@ -49,12 +53,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.audio.DspPresets
 import com.example.audio.DspTelemetryState
 import com.example.model.AudioOutputCategory
 import com.example.model.AudioOutputDeviceInfo
@@ -63,6 +71,9 @@ import com.example.ui.ProMusicUiState
 import com.example.ui.components.EqualizerCanvas
 import com.example.ui.components.ObsidianSlider
 import com.example.ui.components.SaveEqPresetDialog
+import com.example.ui.theme.DarkObsidianBlack
+import com.example.ui.theme.DarkObsidianCanvas
+import com.example.ui.theme.DarkObsidianSurface
 import com.example.ui.theme.InkPrimary
 import com.example.ui.theme.InkSecondary
 import com.example.ui.theme.InkTertiary
@@ -70,7 +81,7 @@ import com.example.ui.theme.IvoryAccent
 import com.example.ui.theme.MonolithBlack
 import com.example.ui.theme.MonolithDivider
 import com.example.ui.theme.MonolithHairline
-import com.example.ui.theme.MonolithSurface
+import com.example.ui.theme.MonolithHairlineSelected
 import com.example.ui.theme.MonolithSurfaceActive
 import com.example.ui.theme.RoseQuartz
 import com.example.ui.theme.SectionOverlineStyle
@@ -79,8 +90,9 @@ import java.util.Locale
 import kotlin.math.roundToInt
 
 /**
- * Pantalla "Sonido" (anteriormente Estudio) bajo el sistema Obsidian Monolith.
- * Mantiene conectado al 100% el motor ProAudioDspEngine en tiempo real con lenguaje natural y humano.
+ * Pantalla de control DSP de MyFlow bajo la estética Dark Obsidian (#000000, #050506, #0B0D12).
+ * Conecta directamente al motor Zero-GC de 10 bandas, Bass Boost, Virtualizer THX 360°
+ * y el `audioSessionId` activo de [com.example.audio.DspController].
  */
 @Composable
 fun AudioStudioScreen(
@@ -97,13 +109,23 @@ fun AudioStudioScreen(
   onSetAutoPreAmpEnabled: (Boolean) -> Unit = {},
   onSetCrossfadeSeconds: (Int) -> Unit,
   onSetGaplessEnabled: (Boolean) -> Unit,
+  onSetDspEnabled: (Boolean) -> Unit = {},
+  onSetEqEnabled: (Boolean) -> Unit = {},
+  onSetBassBoostEnabled: (Boolean) -> Unit = {},
+  onResetEqToFlat: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   val dsp = uiState.dspSettings
   val outputDevice = uiState.audioOutputDevice
+  val activeSessionId =
+    uiState.playback.activeAudioSessionId.takeIf { it > 0 } ?: dspTelemetry.activeAudioSessionId
+  val displayPresets =
+    remember(uiState.eqPresets) {
+      uiState.eqPresets.ifEmpty { DspPresets.toEqPresets() }
+    }
   var showSavePresetDialog by remember { mutableStateOf(false) }
 
-  Box(modifier = modifier.fillMaxSize().background(MonolithBlack)) {
+  Box(modifier = modifier.fillMaxSize().background(DarkObsidianBlack).testTag("dsp_control_screen")) {
     Column(
       modifier =
         Modifier.fillMaxSize()
@@ -114,9 +136,9 @@ fun AudioStudioScreen(
     ) {
       Column(
         modifier = Modifier.widthIn(max = 600.dp).fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(24.dp),
+        verticalArrangement = Arrangement.spacedBy(22.dp),
       ) {
-        // 1. Encabezado editorial limpio
+        // 1. Encabezado editorial Dark Obsidian + badge de sesión de audio activa
         Row(
           modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 18.dp),
           horizontalArrangement = Arrangement.SpaceBetween,
@@ -127,14 +149,14 @@ fun AudioStudioScreen(
             verticalArrangement = Arrangement.spacedBy(4.dp),
           ) {
             Text(
-              text = "Sonido",
+              text = "Control DSP",
               style = MaterialTheme.typography.headlineMedium,
               color = InkPrimary,
               maxLines = 1,
               overflow = TextOverflow.Ellipsis,
             )
             Text(
-              text = "Perfil acústico y ecualizador a tu medida",
+              text = "Motor Zero-GC de 10 bandas · THX 360°",
               style = MaterialTheme.typography.bodyMedium,
               color = InkSecondary,
               maxLines = 1,
@@ -142,25 +164,37 @@ fun AudioStudioScreen(
             )
           }
 
+          val sessionBadgeText =
+            when {
+              !dsp.dspEnabled -> "DSP Bypass"
+              activeSessionId > 0 -> "Sesión #$activeSessionId"
+              else -> "Zero-GC Activo"
+            }
+          val sessionDotColor =
+            when {
+              !dsp.dspEnabled -> InkTertiary
+              activeSessionId > 0 -> RoseQuartz
+              dspTelemetry.peakEnergy > 0.04f -> IvoryAccent
+              else -> TitaniumAccent
+            }
+
           Row(
             modifier =
               Modifier.clip(RoundedCornerShape(50))
-                .background(MonolithSurface)
+                .background(DarkObsidianSurface)
                 .border(0.75.dp, MonolithHairline, RoundedCornerShape(50))
-                .padding(horizontal = 10.dp, vertical = 6.dp),
+                .padding(horizontal = 11.dp, vertical = 6.dp)
+                .testTag("dsp_session_badge"),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
           ) {
             Box(
-              modifier =
-                Modifier.size(6.dp)
-                  .clip(CircleShape)
-                  .background(if (dspTelemetry.peakEnergy > 0.04f) IvoryAccent else TitaniumAccent)
+              modifier = Modifier.size(6.dp).clip(CircleShape).background(sessionDotColor)
             )
             Text(
-              text = "Activo",
+              text = sessionBadgeText,
               style = MaterialTheme.typography.labelMedium,
-              color = InkSecondary,
+              color = if (dsp.dspEnabled) InkPrimary else InkSecondary,
               maxLines = 1,
             )
           }
@@ -172,39 +206,146 @@ fun AudioStudioScreen(
           modifier = Modifier.padding(horizontal = 20.dp),
         )
 
-        // 2. Perfiles de sonido con etiquetas limpias
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        // 2. Interruptores rápidos de módulos DSP (Master, EQ 10B, Bass Boost, Virtualizer)
+        Column(
+          modifier = Modifier.padding(horizontal = 20.dp).testTag("dsp_quick_switches"),
+          verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
           Text(
-            text = "PERFILES",
+            text = "INTERRUPTORES RÁPIDOS",
             style = SectionOverlineStyle,
-            modifier = Modifier.padding(horizontal = 20.dp),
           )
 
-          LazyRow(
+          Row(
             modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
+            DspQuickSwitchCard(
+              title = "Motor DSP",
+              subtitle = if (dsp.dspEnabled) "Zero-GC activo" else "En bypass",
+              icon = Icons.Outlined.PowerSettingsNew,
+              checked = dsp.dspEnabled,
+              enabled = true,
+              accentActive = RoseQuartz,
+              onCheckedChange = onSetDspEnabled,
+              switchTestTag = "dsp_master_switch",
+              modifier = Modifier.weight(1f),
+            )
+            DspQuickSwitchCard(
+              title = "EQ 10 Bandas",
+              subtitle = if (dsp.dspEnabled && dsp.eqEnabled) "31Hz – 16kHz" else "Desactivado",
+              icon = Icons.Outlined.Equalizer,
+              checked = dsp.eqEnabled,
+              enabled = dsp.dspEnabled,
+              accentActive = IvoryAccent,
+              onCheckedChange = onSetEqEnabled,
+              switchTestTag = "dsp_eq_switch",
+              modifier = Modifier.weight(1f),
+            )
+          }
+
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
+            DspQuickSwitchCard(
+              title = "Bass Boost",
+              subtitle =
+                if (dsp.dspEnabled && dsp.bassBoostEnabled) "${dsp.bassBoostStrength / 10}% activo"
+                else "Apagado",
+              icon = Icons.Outlined.Speaker,
+              checked = dsp.bassBoostEnabled,
+              enabled = dsp.dspEnabled,
+              accentActive = TitaniumAccent,
+              onCheckedChange = onSetBassBoostEnabled,
+              switchTestTag = "dsp_bass_boost_switch",
+              modifier = Modifier.weight(1f),
+            )
+            DspQuickSwitchCard(
+              title = "Virtualizer",
+              subtitle =
+                if (dsp.dspEnabled && dsp.spatialSurroundEnabled) "THX 360° · ${dsp.spatialStrength / 10}%"
+                else "Estéreo base",
+              icon = Icons.Outlined.SurroundSound,
+              checked = dsp.spatialSurroundEnabled,
+              enabled = dsp.dspEnabled,
+              accentActive = TitaniumAccent,
+              onCheckedChange = onSetSpatialEnabled,
+              switchTestTag = "dsp_virtualizer_quick_switch",
+              modifier = Modifier.weight(1f),
+            )
+          }
+        }
+
+        // 3. Selector de presets acústicos incluyendo perfiles THX 360°
+        Column(
+          modifier = Modifier.testTag("dsp_preset_selector"),
+          verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+          Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Text(
+              text = "PRESETS ACÚSTICOS · THX 360°",
+              style = SectionOverlineStyle,
+            )
+            Row(
+              modifier =
+                Modifier.clip(RoundedCornerShape(50))
+                  .background(DarkObsidianCanvas)
+                  .border(0.75.dp, MonolithHairline, RoundedCornerShape(50))
+                  .clickable(onClick = onResetEqToFlat)
+                  .padding(horizontal = 10.dp, vertical = 4.dp)
+                  .testTag("eq_reset_flat_button"),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+              Icon(
+                imageVector = Icons.Outlined.Refresh,
+                contentDescription = "Restablecer a Flat",
+                tint = InkSecondary,
+                modifier = Modifier.size(13.dp),
+              )
+              Text(
+                text = "Flat",
+                style = MaterialTheme.typography.labelMedium,
+                color = InkSecondary,
+              )
+            }
+          }
+
+          LazyRow(
+            modifier = Modifier.fillMaxWidth().testTag("dsp_preset_lazy_row"),
             contentPadding = PaddingValues(horizontal = 20.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
           ) {
-            items(uiState.eqPresets, key = { it.id }) { preset ->
+            items(displayPresets, key = { it.id }) { preset ->
               val isSelected = dsp.activePresetId == preset.id
               val bgColor by
                 animateColorAsState(
-                  targetValue = if (isSelected) IvoryAccent else MonolithSurface,
+                  targetValue = if (isSelected) IvoryAccent else DarkObsidianSurface,
                   animationSpec = tween(200),
-                  label = "preset_bg",
+                  label = "preset_bg_${preset.id}",
                 )
               val fgColor by
                 animateColorAsState(
                   targetValue = if (isSelected) MonolithBlack else InkSecondary,
                   animationSpec = tween(200),
-                  label = "preset_fg",
+                  label = "preset_fg_${preset.id}",
                 )
               val borderColor by
                 animateColorAsState(
-                  targetValue = if (isSelected) IvoryAccent else MonolithHairline,
+                  targetValue =
+                    when {
+                      isSelected -> IvoryAccent
+                      preset.isThx360Profile -> MonolithHairlineSelected
+                      else -> MonolithHairline
+                    },
                   animationSpec = tween(200),
-                  label = "preset_border",
+                  label = "preset_border_${preset.id}",
                 )
 
               Row(
@@ -213,11 +354,20 @@ fun AudioStudioScreen(
                     .background(bgColor)
                     .border(0.75.dp, borderColor, RoundedCornerShape(50))
                     .clickable { onSelectPreset(preset) }
-                    .padding(horizontal = 16.dp, vertical = 8.dp)
+                    .padding(horizontal = 14.dp, vertical = 8.dp)
                     .testTag("eq_preset_${preset.id}"),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
               ) {
+                if (preset.isThx360Profile) {
+                  Text(
+                    text = "360°",
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (isSelected) MonolithBlack else RoseQuartz,
+                    maxLines = 1,
+                  )
+                }
                 Text(
                   text = cleanPresetDisplayName(preset),
                   style = MaterialTheme.typography.labelLarge,
@@ -241,7 +391,7 @@ fun AudioStudioScreen(
               Row(
                 modifier =
                   Modifier.clip(RoundedCornerShape(50))
-                    .background(MonolithSurfaceActive)
+                    .background(DarkObsidianCanvas)
                     .border(0.75.dp, MonolithHairline, RoundedCornerShape(50))
                     .clickable { showSavePresetDialog = true }
                     .padding(horizontal = 14.dp, vertical = 8.dp)
@@ -275,7 +425,7 @@ fun AudioStudioScreen(
           )
         }
 
-        // 3. Curva del ecualizador en blanco/titanio + nivel estéreo sutil
+        // 4. Ecualizador de 10 bandas con sliders verticales precisos + telemetría estéreo
         Column(
           modifier = Modifier.padding(horizontal = 20.dp),
           verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -283,10 +433,11 @@ fun AudioStudioScreen(
           EqualizerCanvas(
             bandLevelsMb = dsp.bandLevelsMb,
             onUpdateBand = onUpdateBand,
+            enabled = dsp.dspEnabled && dsp.eqEnabled,
           )
 
           Surface(
-            color = MonolithSurface,
+            color = DarkObsidianSurface,
             shape = RoundedCornerShape(14.dp),
             modifier =
               Modifier.fillMaxWidth()
@@ -322,7 +473,8 @@ fun AudioStudioScreen(
                       Modifier.size(6.dp)
                         .clip(CircleShape)
                         .background(
-                          if (dspTelemetry.isLimiterActive) RoseQuartz else TitaniumAccent.copy(alpha = 0.55f)
+                          if (dspTelemetry.isLimiterActive) RoseQuartz
+                          else TitaniumAccent.copy(alpha = 0.55f)
                         )
                   )
                   Text(
@@ -343,13 +495,14 @@ fun AudioStudioScreen(
             }
           }
 
-          // Tarjeta compacta de Pre-Amp y protección acústica Soft-Knee
+          // Tarjeta de Pre-Amp y protección acústica Soft-Knee
           Surface(
-            color = Color(0xFF13161C),
+            color = DarkObsidianSurface,
             shape = RoundedCornerShape(16.dp),
             modifier =
               Modifier.fillMaxWidth()
-                .border(0.75.dp, MonolithHairline, RoundedCornerShape(16.dp)),
+                .border(0.75.dp, MonolithHairline, RoundedCornerShape(16.dp))
+                .alpha(if (dsp.dspEnabled) 1f else 0.55f),
           ) {
             Column(
               modifier = Modifier.padding(18.dp),
@@ -364,7 +517,8 @@ fun AudioStudioScreen(
                   modifier =
                     Modifier.size(38.dp)
                       .clip(CircleShape)
-                      .background(MonolithSurfaceActive),
+                      .background(DarkObsidianCanvas)
+                      .border(0.75.dp, MonolithHairline, CircleShape),
                   contentAlignment = Alignment.Center,
                 ) {
                   Icon(
@@ -404,6 +558,7 @@ fun AudioStudioScreen(
               ObsidianSlider(
                 value = dsp.preAmpDb,
                 valueRange = -12.0f..6.0f,
+                enabled = dsp.dspEnabled,
                 onValueChange = { raw ->
                   val stepped = (raw * 2f).roundToInt() / 2f
                   onSetPreAmpDb(stepped.coerceIn(-12.0f, 6.0f))
@@ -446,6 +601,7 @@ fun AudioStudioScreen(
                 }
                 Switch(
                   checked = dsp.autoPreAmpEnabled,
+                  enabled = dsp.dspEnabled,
                   onCheckedChange = onSetAutoPreAmpEnabled,
                   colors = monolithSwitchColors(),
                   modifier = Modifier.testTag("auto_preamp_switch"),
@@ -455,20 +611,21 @@ fun AudioStudioScreen(
           }
         }
 
-        // 4. Ajustes acústicos en tarjetas sobrias
+        // 5. Controles de precisión: Virtualizer THX 360° y Bass Boost
         Column(
           modifier = Modifier.padding(horizontal = 20.dp),
           verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-          Text(text = "ESCENA Y CUERPO", style = SectionOverlineStyle)
+          Text(text = "BASS BOOST Y VIRTUALIZER", style = SectionOverlineStyle)
 
-          // Sonido envolvente
+          // Virtualizer / THX 360°
           Surface(
-            color = MonolithSurface,
+            color = DarkObsidianSurface,
             shape = RoundedCornerShape(16.dp),
             modifier =
               Modifier.fillMaxWidth()
-                .border(0.75.dp, MonolithHairline, RoundedCornerShape(16.dp)),
+                .border(0.75.dp, MonolithHairline, RoundedCornerShape(16.dp))
+                .alpha(if (dsp.dspEnabled) 1f else 0.55f),
           ) {
             Column(
               modifier = Modifier.padding(18.dp),
@@ -483,7 +640,8 @@ fun AudioStudioScreen(
                   modifier =
                     Modifier.size(38.dp)
                       .clip(CircleShape)
-                      .background(MonolithSurfaceActive),
+                      .background(DarkObsidianCanvas)
+                      .border(0.75.dp, MonolithHairline, CircleShape),
                   contentAlignment = Alignment.Center,
                 ) {
                   Icon(
@@ -491,21 +649,21 @@ fun AudioStudioScreen(
                       if (dsp.spatialSurroundEnabled) Icons.Outlined.SurroundSound
                       else Icons.Outlined.SpatialAudioOff,
                     contentDescription = null,
-                    tint = if (dsp.spatialSurroundEnabled) InkPrimary else InkTertiary,
+                    tint = if (dsp.spatialSurroundEnabled && dsp.dspEnabled) InkPrimary else InkTertiary,
                     modifier = Modifier.size(20.dp),
                   )
                 }
 
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                   Text(
-                    text = "Sonido envolvente",
+                    text = "Virtualizer · THX 360°",
                     style = MaterialTheme.typography.titleMedium,
                     color = InkPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                   )
                   Text(
-                    text = "Escenario amplio y natural para auriculares",
+                    text = "Escena espacial 360° con crossfeed binaural natural",
                     style = MaterialTheme.typography.bodySmall,
                     color = InkSecondary,
                     maxLines = 1,
@@ -515,43 +673,45 @@ fun AudioStudioScreen(
 
                 Switch(
                   checked = dsp.spatialSurroundEnabled,
+                  enabled = dsp.dspEnabled,
                   onCheckedChange = onSetSpatialEnabled,
                   colors = monolithSwitchColors(),
                   modifier = Modifier.testTag("spatial_360_switch"),
                 )
               }
 
-              if (dsp.spatialSurroundEnabled) {
-                Row(
-                  modifier = Modifier.fillMaxWidth(),
-                  verticalAlignment = Alignment.CenterVertically,
-                  horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                  ObsidianSlider(
-                    value = dsp.spatialStrength.toFloat(),
-                    valueRange = 0f..1000f,
-                    onValueChange = { onSetSpatialStrength(it.toInt()) },
-                    accentColor = TitaniumAccent,
-                    modifier = Modifier.weight(1f).testTag("spatial_strength_slider"),
-                  )
-                  Text(
-                    text = "${dsp.spatialStrength / 10}%",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = InkSecondary,
-                    modifier = Modifier.width(34.dp),
-                  )
-                }
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+              ) {
+                ObsidianSlider(
+                  value = dsp.spatialStrength.toFloat(),
+                  valueRange = 0f..1000f,
+                  enabled = dsp.dspEnabled && dsp.spatialSurroundEnabled,
+                  onValueChange = { onSetSpatialStrength(it.roundToInt()) },
+                  accentColor = TitaniumAccent,
+                  modifier = Modifier.weight(1f).testTag("spatial_strength_slider"),
+                )
+                Text(
+                  text = "${dsp.spatialStrength / 10}%",
+                  style = MaterialTheme.typography.bodySmall,
+                  color =
+                    if (dsp.dspEnabled && dsp.spatialSurroundEnabled) InkPrimary else InkTertiary,
+                  modifier = Modifier.width(36.dp),
+                )
               }
             }
           }
 
-          // Profundidad de graves
+          // Bass Boost
           Surface(
-            color = MonolithSurface,
+            color = DarkObsidianSurface,
             shape = RoundedCornerShape(16.dp),
             modifier =
               Modifier.fillMaxWidth()
-                .border(0.75.dp, MonolithHairline, RoundedCornerShape(16.dp)),
+                .border(0.75.dp, MonolithHairline, RoundedCornerShape(16.dp))
+                .alpha(if (dsp.dspEnabled) 1f else 0.55f),
           ) {
             Column(
               modifier = Modifier.padding(18.dp),
@@ -566,49 +726,66 @@ fun AudioStudioScreen(
                   modifier =
                     Modifier.size(38.dp)
                       .clip(CircleShape)
-                      .background(MonolithSurfaceActive),
+                      .background(DarkObsidianCanvas)
+                      .border(0.75.dp, MonolithHairline, CircleShape),
                   contentAlignment = Alignment.Center,
                 ) {
                   Icon(
-                    imageVector = Icons.Outlined.Speaker,
+                    imageVector = Icons.Outlined.GraphicEq,
                     contentDescription = null,
-                    tint = InkPrimary,
+                    tint = if (dsp.bassBoostEnabled && dsp.dspEnabled) InkPrimary else InkTertiary,
                     modifier = Modifier.size(19.dp),
                   )
                 }
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                   Text(
-                    text = "Profundidad de graves",
+                    text = "Bass Boost",
                     style = MaterialTheme.typography.titleMedium,
                     color = InkPrimary,
                   )
                   Text(
-                    text = "Cuerpo cálido y controlado en bajas frecuencias",
+                    text = "Sub-Bass 60 Hz y refuerzo armónico THX Punch",
                     style = MaterialTheme.typography.bodySmall,
                     color = InkSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                   )
                 }
-                Text(
-                  text = "${dsp.bassBoostStrength / 10}%",
-                  style = MaterialTheme.typography.bodySmall,
-                  color = InkPrimary,
+                Switch(
+                  checked = dsp.bassBoostEnabled,
+                  enabled = dsp.dspEnabled,
+                  onCheckedChange = onSetBassBoostEnabled,
+                  colors = monolithSwitchColors(),
+                  modifier = Modifier.testTag("bass_boost_card_switch"),
                 )
               }
 
-              ObsidianSlider(
-                value = dsp.bassBoostStrength.toFloat(),
-                valueRange = 0f..1000f,
-                onValueChange = { onSetBassBoost(it.toInt()) },
-                accentColor = TitaniumAccent,
-                modifier = Modifier.testTag("bass_boost_slider"),
-              )
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+              ) {
+                ObsidianSlider(
+                  value = dsp.bassBoostStrength.toFloat(),
+                  valueRange = 0f..1000f,
+                  enabled = dsp.dspEnabled && dsp.bassBoostEnabled,
+                  onValueChange = { onSetBassBoost(it.roundToInt()) },
+                  accentColor = TitaniumAccent,
+                  modifier = Modifier.weight(1f).testTag("bass_boost_slider"),
+                )
+                Text(
+                  text = "${dsp.bassBoostStrength / 10}%",
+                  style = MaterialTheme.typography.bodySmall,
+                  color =
+                    if (dsp.dspEnabled && dsp.bassBoostEnabled) InkPrimary else InkTertiary,
+                  modifier = Modifier.width(36.dp),
+                )
+              }
             }
           }
         }
 
-        // 5. Transiciones y continuidad
+        // 6. Transiciones y continuidad
         Column(
           modifier = Modifier.padding(horizontal = 20.dp),
           verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -616,7 +793,7 @@ fun AudioStudioScreen(
           Text(text = "REPRODUCCIÓN", style = SectionOverlineStyle)
 
           Surface(
-            color = MonolithSurface,
+            color = DarkObsidianSurface,
             shape = RoundedCornerShape(16.dp),
             modifier =
               Modifier.fillMaxWidth()
@@ -635,7 +812,8 @@ fun AudioStudioScreen(
                   modifier =
                     Modifier.size(38.dp)
                       .clip(CircleShape)
-                      .background(MonolithSurfaceActive),
+                      .background(DarkObsidianCanvas)
+                      .border(0.75.dp, MonolithHairline, CircleShape),
                   contentAlignment = Alignment.Center,
                 ) {
                   Icon(
@@ -723,6 +901,88 @@ fun AudioStudioScreen(
 }
 
 @Composable
+private fun DspQuickSwitchCard(
+  title: String,
+  subtitle: String,
+  icon: ImageVector,
+  checked: Boolean,
+  enabled: Boolean,
+  accentActive: Color,
+  onCheckedChange: (Boolean) -> Unit,
+  switchTestTag: String,
+  modifier: Modifier = Modifier,
+) {
+  val isActive = enabled && checked
+  val borderColor by
+    animateColorAsState(
+      targetValue = if (isActive) MonolithHairlineSelected else MonolithHairline,
+      animationSpec = tween(180),
+      label = "quick_switch_border_$switchTestTag",
+    )
+
+  Surface(
+    color = DarkObsidianSurface,
+    shape = RoundedCornerShape(16.dp),
+    modifier =
+      modifier
+        .border(0.75.dp, borderColor, RoundedCornerShape(16.dp))
+        .clip(RoundedCornerShape(16.dp))
+        .clickable(enabled = enabled) { onCheckedChange(!checked) }
+        .alpha(if (enabled) 1f else 0.50f),
+  ) {
+    Column(
+      modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
+      verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Box(
+          modifier =
+            Modifier.size(32.dp)
+              .clip(CircleShape)
+              .background(DarkObsidianCanvas)
+              .border(0.75.dp, MonolithHairline, CircleShape),
+          contentAlignment = Alignment.Center,
+        ) {
+          Icon(
+            imageVector = icon,
+            contentDescription = title,
+            tint = if (isActive) accentActive else InkTertiary,
+            modifier = Modifier.size(17.dp),
+          )
+        }
+        Switch(
+          checked = checked,
+          enabled = enabled,
+          onCheckedChange = onCheckedChange,
+          colors = monolithSwitchColors(),
+          modifier = Modifier.testTag(switchTestTag),
+        )
+      }
+      Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(
+          text = title,
+          style = MaterialTheme.typography.labelLarge,
+          color = if (isActive) InkPrimary else InkSecondary,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+          text = subtitle,
+          style = MaterialTheme.typography.bodySmall,
+          color = if (isActive) InkSecondary else InkTertiary,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+      }
+    }
+  }
+}
+
+@Composable
 private fun AudioOutputDeviceChip(
   device: AudioOutputDeviceInfo,
   modifier: Modifier = Modifier,
@@ -745,7 +1005,7 @@ private fun AudioOutputDeviceChip(
     modifier =
       modifier
         .clip(RoundedCornerShape(50))
-        .background(Color(0xFF13161C))
+        .background(DarkObsidianSurface)
         .border(0.75.dp, MonolithHairline, RoundedCornerShape(50))
         .padding(horizontal = 12.dp, vertical = 7.dp)
         .testTag("audio_output_device_chip"),
@@ -783,8 +1043,12 @@ private fun monolithSwitchColors() =
     checkedThumbColor = MonolithBlack,
     checkedTrackColor = IvoryAccent,
     uncheckedThumbColor = InkSecondary,
-    uncheckedTrackColor = MonolithSurfaceActive,
+    uncheckedTrackColor = DarkObsidianCanvas,
     uncheckedBorderColor = MonolithHairline,
+    disabledCheckedThumbColor = MonolithBlack,
+    disabledCheckedTrackColor = MonolithSurfaceActive,
+    disabledUncheckedThumbColor = InkTertiary,
+    disabledUncheckedTrackColor = DarkObsidianCanvas,
   )
 
 @Composable
@@ -810,7 +1074,7 @@ private fun MonolithLevelBar(
         Modifier.weight(1f)
           .height(4.dp)
           .clip(RoundedCornerShape(50))
-          .background(MonolithSurfaceActive)
+          .background(DarkObsidianCanvas)
     ) {
       if (fraction > 0.01f) {
         Box(
@@ -828,12 +1092,12 @@ private fun MonolithLevelBar(
 internal fun cleanPresetDisplayName(preset: EqPreset): String {
   if (preset.isCustom) return preset.name
   return when (preset.id) {
-    "flat" -> "Equilibrado"
-    "cine_inmersivo" -> "Cine"
-    "thx_360" -> "Envolvente"
-    "binaural_audifonos" -> "Auriculares"
-    "bass_boost" -> "Graves"
-    "vocal" -> "Voz"
+    DspPresets.ID_FLAT -> "Flat"
+    DspPresets.ID_SPATIAL_CINEMA, "cine_inmersivo" -> "Spatial Cinema"
+    DspPresets.ID_BASS_ARENA, "bass_boost" -> "Bass Arena"
+    DspPresets.ID_VOCAL_CLARITY, "vocal" -> "Vocal Clarity"
+    "thx_360" -> "THX 360° Studio"
+    "binaural_audifonos" -> "Binaural"
     "electronica" -> "Electrónica"
     "regional" -> "Regional"
     "salsa" -> "Salsa"
@@ -843,15 +1107,25 @@ internal fun cleanPresetDisplayName(preset: EqPreset): String {
 
 internal fun cleanPresetDescription(presetId: String): String =
   when (presetId) {
-    "flat" -> "Sonido fiel y natural, tal como fue grabado en estudio."
-    "cine_inmersivo" -> "Escena amplia con graves cálidos y diálogos claros."
-    "thx_360" -> "Sensación de espacio envolvente con cuerpo definido."
-    "binaural_audifonos" -> "Balance suave pensado para escuchar con auriculares durante horas."
-    "bass_boost" -> "Refuerzo musical en graves profundos sin perder nitidez."
-    "vocal" -> "Realza la calidez de la voz y los instrumentos acústicos."
-    "electronica" -> "Graves contundentes y agudos limpios con gran energía."
-    "regional" -> "Resalta cuerdas, metales y cuerpo en el acompañamiento."
-    "salsa" -> "Percusión nítida y presencia natural en cada sección."
-    "manual" -> "Ajuste personalizado según tu ecualización actual."
+    DspPresets.ID_FLAT ->
+      "Respuesta neutra de estudio sin coloración ni espacialización."
+    DspPresets.ID_SPATIAL_CINEMA, "cine_inmersivo" ->
+      "THX 360° · Escena cinematográfica amplia, subgraves cálidos y diálogos claros."
+    DspPresets.ID_BASS_ARENA, "bass_boost" ->
+      "THX 360° · Subgraves profundos de estadio con pegada controlada y espacialidad."
+    DspPresets.ID_VOCAL_CLARITY, "vocal" ->
+      "THX 360° · Presencia vocal cristalina, medios articulados y aire natural."
+    "thx_360" ->
+      "THX 360° · Escenario envolvente de referencia con pegada definida en 62 Hz."
+    "binaural_audifonos" ->
+      "Balance suave con crossfeed ITD/ILD pensado para sesiones largas en auriculares."
+    "electronica" ->
+      "Graves contundentes y agudos limpios con gran energía."
+    "regional" ->
+      "Resalta cuerdas, metales y cuerpo en el acompañamiento."
+    "salsa" ->
+      "Percusión nítida y presencia natural en cada sección."
+    "manual" ->
+      "Ajuste personalizado en el ecualizador de 10 bandas."
     else -> "Perfil acústico personalizado."
   }

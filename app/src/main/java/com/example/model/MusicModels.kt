@@ -142,13 +142,17 @@ data class EqPreset(
   val name: String,
   val bandLevelsMb: List<Int>,
   val isCustom: Boolean = false,
+  val isThx360Profile: Boolean = false,
 )
 
 data class DspSettings(
+  val dspEnabled: Boolean = true,
+  val eqEnabled: Boolean = true,
   val activePresetId: String = "flat",
   val bandLevelsMb: List<Int> = List(10) { 0 },
   val preAmpDb: Float = 0.0f,
   val autoPreAmpEnabled: Boolean = true,
+  val bassBoostEnabled: Boolean = true,
   val bassBoostStrength: Int = 250,
   val spatialSurroundEnabled: Boolean = true,
   val spatialStrength: Int = 650,
@@ -157,7 +161,13 @@ data class DspSettings(
   val offlineModeEnabled: Boolean = false,
   val selectedSkin: WinampSkin = WinampSkin.CLASSIC_NEON,
   val visualizerMode: VisualizerMode = VisualizerMode.SPECTRUM_BARS,
-)
+) {
+  val virtualizerEnabled: Boolean
+    get() = spatialSurroundEnabled
+
+  val virtualizerStrength: Int
+    get() = spatialStrength
+}
 
 data class ViernesMixResult(
   val mood: ViernesMood,
@@ -273,10 +283,13 @@ data class DeviceAcousticProfile(
   val profileKey: String,
   val categoryId: String,
   val deviceName: String,
+  val dspEnabled: Boolean = true,
+  val eqEnabled: Boolean = true,
   val presetId: String = "flat",
   val bandLevelsMb: List<Int> = List(10) { 0 },
   val preAmpDb: Float = 0.0f,
   val autoPreAmpEnabled: Boolean = true,
+  val bassBoostEnabled: Boolean = true,
   val bassBoostStrength: Int = 250,
   val spatialSurroundEnabled: Boolean = true,
   val spatialStrength: Int = 650,
