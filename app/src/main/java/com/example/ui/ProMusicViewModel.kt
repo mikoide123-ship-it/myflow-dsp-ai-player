@@ -88,6 +88,7 @@ class ProMusicViewModel(application: Application) : AndroidViewModel(application
   private val audioOutputManager = AudioOutputProfileManager(application)
 
   val dspTelemetry: StateFlow<DspTelemetryState> = dspController.telemetry
+  val activeAudioSessionId: StateFlow<Int> = dspController.audioSessionId
 
   private val playbackController =
     PlaybackController(application) { startedTrackId ->
@@ -131,13 +132,14 @@ class ProMusicViewModel(application: Application) : AndroidViewModel(application
       settingsStore.userGeminiApiKey,
       viernesAiState,
       audioOutputManager.activeDevice,
-    ) { userKey, aiUi, outputDevice ->
+      dspController.audioSessionId,
+    ) { userKey, aiUi, outputDevice, sessionId ->
       val (_, keyStatus) =
         SettingsDataStore.resolveGeminiApiKey(
           userKey = userKey,
           buildConfigKey = BuildConfig.GEMINI_API_KEY,
         )
-      ViernesAiBundle(keyStatus, aiUi, outputDevice)
+      ViernesAiBundle(keyStatus, aiUi, outputDevice, sessionId)
     }
 
   private data class StreamingBundle(
@@ -150,6 +152,7 @@ class ProMusicViewModel(application: Application) : AndroidViewModel(application
     val keyStatus: GeminiKeyStatus,
     val aiUi: ViernesAiUiState,
     val outputDevice: AudioOutputDeviceInfo,
+    val audioSessionId: Int,
   )
 
   val uiState: StateFlow<ProMusicUiState> =
@@ -258,6 +261,7 @@ class ProMusicViewModel(application: Application) : AndroidViewModel(application
             sleepTimerRemainingSec = snap.sleepTimerRemainingSec,
             errorMessage = snap.errorMessage,
             isSpatializerHardwareSupported = snap.isSpatializerSupported,
+            activeAudioSessionId = snap.audioSessionId.takeIf { it > 0 } ?: aiBundle.audioSessionId,
           )
 
         val mixResult =
@@ -513,11 +517,51 @@ class ProMusicViewModel(application: Application) : AndroidViewModel(application
 
   fun seekTo(positionMs: Long) = playbackController.seekTo(positionMs)
 
-  fun skipNext() = playbackController.skipNext()
+  fun skipNext() {
+    val state = uiState.value
+    if (state.playback.queue.isEmpty() && state.tracks.isNotEmpty()) {
+      val playable =
+        state.tracks.filter {
+          !state.dspSettings.offlineModeEnabled || it.source != TrackSource.STREAM
+        }
+      if (playable.isNotEmpty()) {
+        val nextIndex = if (playable.size > 1) 1 else 0
+        playbackController.playQueue(playable, nextIndex)
+      }
+    } else {
+      playbackController.skipNext()
+    }
+  }
 
-  fun skipPrevious() = playbackController.skipPrevious()
+  fun skipPrevious() {
+    val state = uiState.value
+    if (state.playback.queue.isEmpty() && state.tracks.isNotEmpty()) {
+      val playable =
+        state.tracks.filter {
+          !state.dspSettings.offlineModeEnabled || it.source != TrackSource.STREAM
+        }
+      if (playable.isNotEmpty()) {
+        playbackController.playQueue(playable, 0)
+      }
+    } else {
+      playbackController.skipPrevious()
+    }
+  }
 
-  fun playQueueIndex(index: Int) = playbackController.seekToQueueIndex(index)
+  fun playQueueIndex(index: Int) {
+    val state = uiState.value
+    if (state.playback.queue.isEmpty() && state.tracks.isNotEmpty()) {
+      val playable =
+        state.tracks.filter {
+          !state.dspSettings.offlineModeEnabled || it.source != TrackSource.STREAM
+        }
+      if (index in playable.indices) {
+        playbackController.playQueue(playable, index)
+      }
+    } else {
+      playbackController.seekToQueueIndex(index)
+    }
+  }
 
   fun saveTrackLyrics(trackId: String, lyrics: String) {
     viewModelScope.launch {

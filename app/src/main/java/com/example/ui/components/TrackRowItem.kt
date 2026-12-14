@@ -13,12 +13,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.PlaylistAdd
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -103,10 +103,16 @@ fun TrackRowItem(
           maxLines = 1,
           overflow = TextOverflow.Ellipsis,
         )
-        val durationText =
-          if (track.source == TrackSource.STREAM) "En vivo" else formatDurationMs(track.durationMs)
+        val subtitleText =
+          if (track.source == TrackSource.STREAM) {
+            "${track.artist} · En vivo"
+          } else {
+            val durationText = formatDurationMs(track.durationMs)
+            if (track.album.isNotBlank()) "${track.artist} · ${track.album} · $durationText"
+            else "${track.artist} · $durationText"
+          }
         Text(
-          text = "${track.artist} · $durationText",
+          text = subtitleText,
           style = MaterialTheme.typography.bodySmall,
           color = InkSecondary,
           maxLines = 1,
@@ -148,7 +154,11 @@ fun TrackRowItem(
           DropdownMenuItem(
             text = { Text("Agregar a lista", color = InkPrimary) },
             leadingIcon = {
-              Icon(Icons.Filled.PlaylistAdd, contentDescription = null, tint = IvoryAccent)
+              Icon(
+                Icons.AutoMirrored.Filled.PlaylistAdd,
+                contentDescription = null,
+                tint = IvoryAccent,
+              )
             },
             onClick = {
               menuExpanded = false

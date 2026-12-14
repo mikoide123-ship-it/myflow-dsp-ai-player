@@ -39,6 +39,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Edit
@@ -50,7 +51,6 @@ import androidx.compose.material.icons.filled.Lyrics
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.PlaylistAdd
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.RepeatOne
 import androidx.compose.material.icons.filled.Shuffle
@@ -418,7 +418,7 @@ fun NowPlayingScreen(
                     text = { Text("Agregar a lista", color = InkPrimary) },
                     leadingIcon = {
                       Icon(
-                        Icons.Filled.PlaylistAdd,
+                        Icons.AutoMirrored.Filled.PlaylistAdd,
                         contentDescription = null,
                         tint = TitaniumAccent,
                       )
@@ -630,8 +630,14 @@ fun NowPlayingScreen(
                 maxLines = 1,
                 modifier = Modifier.fillMaxWidth().basicMarquee(),
               )
+              val artistAndAlbum =
+                when {
+                  track == null -> "MyFlow"
+                  !isLiveStream && track.album.isNotBlank() -> "${track.artist} · ${track.album}"
+                  else -> track.artist
+                }
               Text(
-                text = track?.artist ?: "ProMusic",
+                text = artistAndAlbum,
                 fontFamily = FontFamily.SansSerif,
                 fontWeight = FontWeight.Medium,
                 fontSize = 15.sp,
@@ -639,6 +645,7 @@ fun NowPlayingScreen(
                 color = InkSecondary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.testTag("player_artist_album"),
               )
             }
 
@@ -966,7 +973,13 @@ fun NowPlayingScreen(
 
   if (showQueueSheet) {
     val activeQueue =
-      if (uiState.playback.queue.isNotEmpty()) uiState.playback.queue else uiState.tracks
+      if (uiState.playback.queue.isNotEmpty()) {
+        uiState.playback.queue
+      } else {
+        uiState.tracks.filter {
+          !uiState.dspSettings.offlineModeEnabled || it.source != TrackSource.STREAM
+        }
+      }
     QueueBottomSheet(
       queue = activeQueue,
       currentIndex = uiState.playback.currentIndex,

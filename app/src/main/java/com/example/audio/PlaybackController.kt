@@ -40,6 +40,7 @@ data class ControllerSnapshot(
   val repeatMode: Int = Player.REPEAT_MODE_OFF,
   val sleepTimerRemainingSec: Int? = null,
   val isSpatializerSupported: Boolean = false,
+  val audioSessionId: Int = 0,
   val errorMessage: String? = null,
 )
 
@@ -62,7 +63,16 @@ class PlaybackController(
     if (controllerFuture != null) return
     val token =
       SessionToken(context, ComponentName(context, ProMusicPlaybackService::class.java))
-    val future = MediaController.Builder(context, token).buildAsync()
+    val future =
+      MediaController.Builder(context, token)
+        .setListener(
+          object : MediaController.Listener {
+            override fun onExtrasChanged(controller: MediaController, extras: Bundle) {
+              applySessionExtras(extras)
+            }
+          }
+        )
+        .buildAsync()
     controllerFuture = future
     future.addListener(
       {
@@ -70,8 +80,50 @@ class PlaybackController(
           val controller = future.get()
           mediaController = controller
           attachListener(controller)
+          applySessionExtras(controller.sessionExtras)
           syncFromController(controller)
+          requestAudioSessionId(controller)
           pendingDsp?.let { applyDspSettings(it) }
+        }
+      },
+      MoreExecutors.directExecutor(),
+    )
+  }
+
+  private fun applySessionExtras(extras: Bundle) {
+    val sleepSec = extras.getInt(ProMusicPlaybackService.EXTRA_SLEEP_REMAINING_SEC, -1)
+    val spatialSupported =
+      extras.getBoolean(ProMusicPlaybackService.EXTRA_SPATIALIZER_SUPPORTED, false)
+    val sessionId =
+      AudioSessionIdNormalizer.normalize(
+        extras.getInt(ProMusicPlaybackService.EXTRA_AUDIO_SESSION_ID, 0)
+      )
+    _snapshot.update {
+      it.copy(
+        sleepTimerRemainingSec = if (sleepSec >= 0) sleepSec else null,
+        isSpatializerSupported = spatialSupported,
+        audioSessionId = if (sessionId > 0) sessionId else it.audioSessionId,
+      )
+    }
+  }
+
+  private fun requestAudioSessionId(controller: MediaController) {
+    val future =
+      controller.sendCustomCommand(
+        SessionCommand(ProMusicPlaybackService.ACTION_GET_AUDIO_SESSION_ID, Bundle.EMPTY),
+        Bundle.EMPTY,
+      )
+    future.addListener(
+      {
+        runCatching {
+          val result = future.get()
+          val sessionId =
+            AudioSessionIdNormalizer.normalize(
+              result.extras.getInt(ProMusicPlaybackService.EXTRA_AUDIO_SESSION_ID, 0)
+            )
+          if (sessionId > 0) {
+            _snapshot.update { it.copy(audioSessionId = sessionId) }
+          }
         }
       },
       MoreExecutors.directExecutor(),
@@ -90,11 +142,13 @@ class PlaybackController(
       object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
           syncFromController(controller)
+          applySessionExtras(controller.sessionExtras)
           if (isPlaying) startProgressPolling() else progressJob?.cancel()
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
           syncFromController(controller)
+          applySessionExtras(controller.sessionExtras)
         }
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
@@ -127,19 +181,10 @@ class PlaybackController(
       }
     )
 
-    // Sincronizar extras de la sesión (Sleep Timer y soporte Spatializer)
+    // Sincronizar extras de la sesión (Sleep Timer, Spatializer y audioSessionId)
     scope.launch {
       while (isActive && mediaController != null) {
-        val extras = controller.sessionExtras
-        val sleepSec = extras.getInt(ProMusicPlaybackService.EXTRA_SLEEP_REMAINING_SEC, -1)
-        val spatialSupported =
-          extras.getBoolean(ProMusicPlaybackService.EXTRA_SPATIALIZER_SUPPORTED, false)
-        _snapshot.update {
-          it.copy(
-            sleepTimerRemainingSec = if (sleepSec >= 0) sleepSec else null,
-            isSpatializerSupported = spatialSupported,
-          )
-        }
+        applySessionExtras(controller.sessionExtras)
         delay(500L)
       }
     }

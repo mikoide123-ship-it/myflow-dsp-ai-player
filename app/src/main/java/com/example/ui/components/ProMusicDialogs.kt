@@ -534,6 +534,7 @@ fun QueueBottomSheet(
             Row(
               modifier =
                 Modifier.fillMaxWidth()
+                  .testTag("queue_track_${track.id}")
                   .clickable {
                     onSelectIndex(index)
                     onDismiss()
@@ -568,7 +569,12 @@ fun QueueBottomSheet(
                   overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                  text = track.artist,
+                  text =
+                    if (track.source != TrackSource.STREAM && track.album.isNotBlank()) {
+                      "${track.artist} · ${track.album}"
+                    } else {
+                      track.artist
+                    },
                   style = MaterialTheme.typography.bodySmall,
                   color = InkSecondary,
                   maxLines = 1,
