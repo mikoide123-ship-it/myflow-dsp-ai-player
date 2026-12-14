@@ -1,0 +1,1069 @@
+package com.example.ui.components
+
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.outlined.GraphicEq
+import androidx.compose.material.icons.outlined.Key
+import androidx.compose.material.icons.outlined.Layers
+import androidx.compose.material.icons.outlined.Smartphone
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.model.GeminiKeySource
+import com.example.model.GeminiKeyStatus
+import com.example.ui.theme.InkMuted
+import com.example.ui.theme.InkPrimary
+import com.example.ui.theme.InkSecondary
+import com.example.ui.theme.InkSectionLabel
+import com.example.ui.theme.IvoryAccent
+import com.example.ui.theme.MonolithBlack
+import com.example.ui.theme.MonolithDivider
+import com.example.ui.theme.MonolithError
+import com.example.ui.theme.MonolithHairline
+import com.example.ui.theme.MonolithSurfaceActive
+import com.example.ui.theme.RoseQuartz
+import com.example.ui.theme.SectionOverlineStyle
+import com.example.ui.theme.TitaniumAccent
+import java.util.Locale
+
+private val SheetBackdrop = Color(0xFF0C0D11)
+private val SheetCardSurface = Color(0xFF13161C)
+private val SegmentedRailSurface = Color(0xFF090A0D)
+private val SegmentedRailBorder = Color.White.copy(alpha = 0.06f)
+private val InnerTonalSurface = Color(0xFF0E1015)
+private val InnerTonalBorder = Color.White.copy(alpha = 0.06f)
+private val EmblemSurface = Color(0xFF191D26)
+private val VersionPillSurface = Color(0xFF1D212B)
+private val AuthorMonogramSurface = Color(0xFF1B202A)
+private val AuthorSubtitleInk = Color(0xFF9CA3AF)
+private val SpecValueInk = Color(0xFFE5E9F0)
+private val TopBarActionBorder = Color.White.copy(alpha = 0.14f)
+private val DragHandleColor = Color.White.copy(alpha = 0.18f)
+
+private const val DEVELOPER_LINKEDIN_URL = "https://www.linkedin.com/in/rt-innovation-studio159"
+
+/**
+ * Botón circular minimalista de tres puntos (⋮) de 34.dp para la Top Bar de Biblioteca,
+ * con área táctil accesible de 48.dp y respuesta elástica Obsidian Monolith.
+ */
+@Composable
+fun LibraryOverflowButton(
+  onClick: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  Box(
+    modifier =
+      modifier
+        .minimumInteractiveComponentSize()
+        .semantics { contentDescription = "Abrir ajustes y acerca de ProMusic" }
+        .obsidianPress(targetScale = 0.92f, role = Role.Button, onClick = onClick)
+        .testTag("library_more_options_button"),
+    contentAlignment = Alignment.Center,
+  ) {
+    Box(
+      modifier =
+        Modifier.size(34.dp)
+          .clip(CircleShape)
+          .background(MonolithSurfaceActive)
+          .border(0.75.dp, TopBarActionBorder, CircleShape),
+      contentAlignment = Alignment.Center,
+    ) {
+      Icon(
+        imageVector = Icons.Rounded.MoreVert,
+        contentDescription = null,
+        tint = TitaniumAccent,
+        modifier = Modifier.size(18.dp),
+      )
+    }
+  }
+}
+
+/**
+ * Hoja modal flagship "Ajustes y acerca de" con estética Google Pixel / Material 3
+ * integrada a la paleta Obsidian Monolith + 2% rosa cuarzo.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AjustesYAcercaSheet(
+  crossfadeSeconds: Int,
+  sleepTimerRemainingSec: Int?,
+  geminiKeyStatus: GeminiKeyStatus,
+  onSetCrossfadeSeconds: (Int) -> Unit,
+  onSetSleepTimerMinutes: (Int) -> Unit,
+  onSaveGeminiApiKey: (String) -> Unit,
+  onClearGeminiApiKey: () -> Unit,
+  onDismiss: () -> Unit,
+) {
+  val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+  val uriHandler = LocalUriHandler.current
+  var linkedInError by remember { mutableStateOf<String?>(null) }
+  var lastSelectedTimerMinutes by remember { mutableStateOf<Int?>(null) }
+  var showGeminiKeyDialog by remember { mutableStateOf(false) }
+
+  val remainingSeconds = sleepTimerRemainingSec ?: 0
+  val isSleepTimerActive = remainingSeconds > 0
+  val activeTimerPreset =
+    if (!isSleepTimerActive) {
+      0
+    } else {
+      lastSelectedTimerMinutes ?: inferSleepTimerBucketMinutes(remainingSeconds)
+    }
+
+  val sheetShape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp)
+
+  ModalBottomSheet(
+    onDismissRequest = onDismiss,
+    sheetState = sheetState,
+    containerColor = SheetBackdrop,
+    contentColor = InkPrimary,
+    shape = sheetShape,
+    dragHandle = null,
+  ) {
+    Column(
+      modifier =
+        Modifier.fillMaxWidth()
+          .border(width = 0.75.dp, color = MonolithHairline, shape = sheetShape)
+          .navigationBarsPadding()
+          .verticalScroll(rememberScrollState()),
+    ) {
+      // Manija superior limpia estilo Google Sheet (32.dp x 4.dp)
+      Box(
+        modifier = Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 6.dp),
+        contentAlignment = Alignment.Center,
+      ) {
+        Box(
+          modifier =
+            Modifier.width(32.dp)
+              .height(4.dp)
+              .clip(RoundedCornerShape(50))
+              .background(DragHandleColor)
+        )
+      }
+
+      Column(
+        modifier =
+          Modifier.fillMaxWidth()
+            .padding(horizontal = 20.dp)
+            .padding(top = 8.dp, bottom = 20.dp),
+        verticalArrangement = Arrangement.spacedBy(18.dp),
+      ) {
+        // =========================================================================
+        // SECCIÓN 1 — PREFERENCIAS DE REPRODUCCIÓN (CONTROLES SEGMENTADOS M3)
+        // =========================================================================
+        Column(
+          modifier = Modifier.fillMaxWidth(),
+          verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          Text(
+            text = "PREFERENCIAS DE REPRODUCCIÓN",
+            style = SectionOverlineStyle,
+            modifier = Modifier.padding(horizontal = 4.dp),
+          )
+
+          val prefsCardShape = RoundedCornerShape(20.dp)
+          Column(
+            modifier =
+              Modifier.fillMaxWidth()
+                .clip(prefsCardShape)
+                .background(SheetCardSurface)
+                .border(0.75.dp, MonolithHairline, prefsCardShape)
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+          ) {
+            // Bloque 1: Transición suave
+            Column(
+              modifier = Modifier.fillMaxWidth(),
+              verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                Text(
+                  text = "Transición suave",
+                  fontFamily = FontFamily.SansSerif,
+                  fontWeight = FontWeight.Medium,
+                  fontSize = 14.5.sp,
+                  color = InkPrimary,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                  modifier = Modifier.weight(1f).padding(end = 8.dp),
+                )
+                Text(
+                  text = if (crossfadeSeconds > 0) "${crossfadeSeconds}s activo" else "Apagado",
+                  fontFamily = FontFamily.SansSerif,
+                  fontWeight = FontWeight.Medium,
+                  fontSize = 11.5.sp,
+                  color = if (crossfadeSeconds > 0) RoseQuartz else InkSectionLabel,
+                  maxLines = 1,
+                )
+              }
+
+              SegmentedOptionRail(
+                options = listOf(0 to "Apagado", 3 to "3s", 5 to "5s"),
+                selectedValue = crossfadeSeconds,
+                tagPrefix = "settings_crossfade",
+                tagSuffix = "s",
+                onSelect = onSetCrossfadeSeconds,
+              )
+            }
+
+            HorizontalDivider(thickness = 0.5.dp, color = MonolithDivider)
+
+            // Bloque 2: Temporizador de apagado
+            Column(
+              modifier = Modifier.fillMaxWidth(),
+              verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                Text(
+                  text = "Temporizador",
+                  fontFamily = FontFamily.SansSerif,
+                  fontWeight = FontWeight.Medium,
+                  fontSize = 14.5.sp,
+                  color = InkPrimary,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                  modifier = Modifier.weight(1f).padding(end = 8.dp),
+                )
+
+                if (isSleepTimerActive) {
+                  Row(
+                    modifier =
+                      Modifier.clip(RoundedCornerShape(50))
+                        .background(VersionPillSurface)
+                        .border(
+                          width = 0.75.dp,
+                          color = RoseQuartz.copy(alpha = 0.28f),
+                          shape = RoundedCornerShape(50),
+                        )
+                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                        .testTag("settings_sleep_timer_countdown"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                  ) {
+                    RoseQuartzLiveDot(dotSize = 4.5.dp, haloSize = 10.dp)
+                    Text(
+                      text = formatCountdownSeconds(remainingSeconds),
+                      fontFamily = FontFamily.SansSerif,
+                      fontWeight = FontWeight.Medium,
+                      fontSize = 11.sp,
+                      color = RoseQuartz,
+                      maxLines = 1,
+                    )
+                  }
+                } else {
+                  Text(
+                    text = "Apagado",
+                    fontFamily = FontFamily.SansSerif,
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 11.5.sp,
+                    color = InkSectionLabel,
+                    maxLines = 1,
+                  )
+                }
+              }
+
+              SegmentedOptionRail(
+                options = listOf(0 to "Apagado", 15 to "15m", 30 to "30m", 60 to "60m"),
+                selectedValue = activeTimerPreset,
+                tagPrefix = "settings_sleep_timer",
+                tagSuffix = "m",
+                onSelect = { minutes ->
+                  lastSelectedTimerMinutes = if (minutes == 0) null else minutes
+                  onSetSleepTimerMinutes(minutes)
+                },
+              )
+            }
+
+            HorizontalDivider(thickness = 0.5.dp, color = MonolithDivider)
+
+            // Bloque 3: Gestión segura BYOK de Gemini API Key (Viernes AI)
+            val keyRowShape = RoundedCornerShape(14.dp)
+            Row(
+              modifier =
+                Modifier.fillMaxWidth()
+                  .clip(keyRowShape)
+                  .background(InnerTonalSurface)
+                  .border(0.5.dp, InnerTonalBorder, keyRowShape)
+                  .obsidianPress(
+                    targetScale = 0.98f,
+                    role = Role.Button,
+                    onClick = { showGeminiKeyDialog = true },
+                  )
+                  .padding(horizontal = 12.dp, vertical = 11.dp)
+                  .testTag("settings_gemini_key_row"),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+              Box(
+                modifier =
+                  Modifier.size(32.dp)
+                    .clip(CircleShape)
+                    .background(EmblemSurface)
+                    .border(0.5.dp, TopBarActionBorder, CircleShape),
+                contentAlignment = Alignment.Center,
+              ) {
+                Icon(
+                  imageVector = Icons.Outlined.Key,
+                  contentDescription = null,
+                  tint = if (geminiKeyStatus.isConfigured) RoseQuartz else TitaniumAccent,
+                  modifier = Modifier.size(16.dp),
+                )
+              }
+
+              Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+              ) {
+                Text(
+                  text = "Gemini API Key (Viernes AI)",
+                  fontFamily = FontFamily.SansSerif,
+                  fontWeight = FontWeight.Medium,
+                  fontSize = 13.5.sp,
+                  color = InkPrimary,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                  text =
+                    when (geminiKeyStatus.source) {
+                      GeminiKeySource.USER_DATASTORE ->
+                        "Clave personal · ${geminiKeyStatus.maskedPreview}"
+                      GeminiKeySource.BUILD_CONFIG ->
+                        "Clave integrada · ${geminiKeyStatus.maskedPreview}"
+                      GeminiKeySource.NONE -> "Toca para ingresar tu clave de Gemini"
+                    },
+                  fontFamily = FontFamily.SansSerif,
+                  fontSize = 11.sp,
+                  color = InkMuted,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                )
+              }
+
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+              ) {
+                val badgeText =
+                  when (geminiKeyStatus.source) {
+                    GeminiKeySource.USER_DATASTORE -> "Activa"
+                    GeminiKeySource.BUILD_CONFIG -> "Base"
+                    GeminiKeySource.NONE -> "Sin clave"
+                  }
+                val badgeColor =
+                  when (geminiKeyStatus.source) {
+                    GeminiKeySource.USER_DATASTORE -> RoseQuartz
+                    GeminiKeySource.BUILD_CONFIG -> TitaniumAccent
+                    GeminiKeySource.NONE -> InkSectionLabel
+                  }
+                Box(
+                  modifier =
+                    Modifier.clip(RoundedCornerShape(50))
+                      .background(VersionPillSurface)
+                      .border(
+                        width = 0.5.dp,
+                        color =
+                          if (geminiKeyStatus.isConfigured) RoseQuartz.copy(alpha = 0.24f)
+                          else MonolithHairline,
+                        shape = RoundedCornerShape(50),
+                      )
+                      .padding(horizontal = 7.dp, vertical = 2.dp),
+                ) {
+                  Text(
+                    text = badgeText,
+                    fontFamily = FontFamily.SansSerif,
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 10.sp,
+                    color = badgeColor,
+                    maxLines = 1,
+                  )
+                }
+                Icon(
+                  imageVector = Icons.Rounded.ChevronRight,
+                  contentDescription = null,
+                  tint = InkSectionLabel,
+                  modifier = Modifier.size(16.dp),
+                )
+              }
+            }
+          }
+        }
+
+        // =========================================================================
+        // SECCIÓN 2 — FICHA TÉCNICA Y DESARROLLADOR (ESTILO GOOGLE STUDIO + BENTO)
+        // =========================================================================
+        Column(
+          modifier = Modifier.fillMaxWidth(),
+          verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          Text(
+            text = "FICHA TÉCNICA Y DESARROLLADOR",
+            style = SectionOverlineStyle,
+            modifier = Modifier.padding(horizontal = 4.dp),
+          )
+
+          val heroCardShape = RoundedCornerShape(22.dp)
+          Box(
+            modifier =
+              Modifier.fillMaxWidth()
+                .clip(heroCardShape)
+                .background(SheetCardSurface)
+                .border(0.75.dp, MonolithHairline, heroCardShape)
+                .obsidianContourShimmer(cornerRadius = 22.dp, intensity = 0.92f)
+                .testTag("developer_spec_card"),
+          ) {
+            Column(
+              modifier = Modifier.fillMaxWidth().padding(16.dp),
+              verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+              // Fila superior de identidad de app
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+              ) {
+                // Emblema cuadrado 42.dp con onda acústica geométrica
+                Box(
+                  modifier =
+                    Modifier.size(42.dp)
+                      .clip(RoundedCornerShape(12.dp))
+                      .background(EmblemSurface)
+                      .border(0.75.dp, MonolithHairline, RoundedCornerShape(12.dp)),
+                  contentAlignment = Alignment.Center,
+                ) {
+                  AcousticWaveEmblem(modifier = Modifier.size(22.dp))
+                }
+
+                Column(
+                  modifier = Modifier.weight(1f),
+                  verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                  Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                  ) {
+                    Text(
+                      text = "ProMusic",
+                      fontFamily = FontFamily.SansSerif,
+                      fontWeight = FontWeight.SemiBold,
+                      fontSize = 17.sp,
+                      letterSpacing = (-0.3).sp,
+                      color = InkPrimary,
+                      maxLines = 1,
+                    )
+                    Box(
+                      modifier =
+                        Modifier.clip(RoundedCornerShape(50))
+                          .background(VersionPillSurface)
+                          .border(
+                            width = 0.75.dp,
+                            color = RoseQuartz.copy(alpha = 0.24f),
+                            shape = RoundedCornerShape(50),
+                          )
+                          .padding(horizontal = 7.dp, vertical = 1.5.dp),
+                      contentAlignment = Alignment.Center,
+                    ) {
+                      Text(
+                        text = "v1.0",
+                        fontFamily = FontFamily.SansSerif,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 10.5.sp,
+                        color = RoseQuartz,
+                        maxLines = 1,
+                      )
+                    }
+                  }
+                  Text(
+                    text = "Audio de alta precisión",
+                    fontFamily = FontFamily.SansSerif,
+                    fontWeight = FontWeight.Normal,
+                    fontSize = 12.sp,
+                    color = InkMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                  )
+                }
+              }
+
+              // Bloque de Autor estilo Credencial (#0E1015)
+              val authorCardShape = RoundedCornerShape(16.dp)
+              Column(
+                modifier =
+                  Modifier.fillMaxWidth()
+                    .clip(authorCardShape)
+                    .background(InnerTonalSurface)
+                    .border(0.5.dp, InnerTonalBorder, authorCardShape)
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+              ) {
+                Row(
+                  modifier = Modifier.fillMaxWidth(),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                  // Avatar monograma "RT" con micro-punto verificado en rosa cuarzo
+                  Box(modifier = Modifier.size(36.dp), contentAlignment = Alignment.Center) {
+                    Box(
+                      modifier =
+                        Modifier.size(36.dp)
+                          .clip(CircleShape)
+                          .background(AuthorMonogramSurface)
+                          .border(0.75.dp, TopBarActionBorder, CircleShape),
+                      contentAlignment = Alignment.Center,
+                    ) {
+                      Text(
+                        text = "RT",
+                        fontFamily = FontFamily.SansSerif,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 12.5.sp,
+                        letterSpacing = 0.3.sp,
+                        color = IvoryAccent,
+                      )
+                    }
+                    Box(
+                      modifier =
+                        Modifier.align(Alignment.BottomEnd)
+                          .offset(x = 1.dp, y = 1.dp)
+                          .size(10.dp)
+                          .clip(CircleShape)
+                          .background(InnerTonalSurface)
+                          .padding(1.5.dp)
+                          .clip(CircleShape)
+                          .background(RoseQuartz)
+                    )
+                  }
+
+                  Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(1.5.dp),
+                  ) {
+                    Text(
+                      text = "DESARROLLADO POR",
+                      fontFamily = FontFamily.SansSerif,
+                      fontWeight = FontWeight.Medium,
+                      fontSize = 9.5.sp,
+                      letterSpacing = 1.2.sp,
+                      color = InkSectionLabel,
+                      maxLines = 1,
+                    )
+                    Text(
+                      text = "Jose Alberto Rodríguez Tellez",
+                      fontFamily = FontFamily.SansSerif,
+                      fontWeight = FontWeight.SemiBold,
+                      fontSize = 14.5.sp,
+                      letterSpacing = (-0.15).sp,
+                      color = InkPrimary,
+                      maxLines = 1,
+                      overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                      text = "Alberto RT · Digital Innovation & AI Solutions",
+                      fontFamily = FontFamily.SansSerif,
+                      fontWeight = FontWeight.Normal,
+                      fontSize = 11.5.sp,
+                      color = AuthorSubtitleInk,
+                      maxLines = 1,
+                      overflow = TextOverflow.Ellipsis,
+                    )
+                  }
+                }
+
+                // Botón Google Pill de LinkedIn con manejo seguro (runCatching)
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                  val linkedInShape = RoundedCornerShape(50)
+                  Row(
+                    modifier =
+                      Modifier.fillMaxWidth()
+                        .height(40.dp)
+                        .clip(linkedInShape)
+                        .background(EmblemSurface)
+                        .border(0.75.dp, TopBarActionBorder, linkedInShape)
+                        .obsidianPress(
+                          targetScale = 0.97f,
+                          role = Role.Button,
+                          onClick = {
+                            linkedInError = null
+                            runCatching { uriHandler.openUri(DEVELOPER_LINKEDIN_URL) }
+                              .onFailure {
+                                linkedInError =
+                                  "No se encontró un navegador disponible para abrir LinkedIn."
+                              }
+                          },
+                        )
+                        .padding(horizontal = 16.dp)
+                        .testTag("developer_linkedin_button"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                  ) {
+                    Text(
+                      text = "Conectar en LinkedIn",
+                      fontFamily = FontFamily.SansSerif,
+                      fontWeight = FontWeight.Medium,
+                      fontSize = 13.sp,
+                      color = InkPrimary,
+                      maxLines = 1,
+                      overflow = TextOverflow.Ellipsis,
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Icon(
+                      imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                      contentDescription = null,
+                      tint = RoseQuartz,
+                      modifier = Modifier.size(15.dp),
+                    )
+                  }
+
+                  if (linkedInError != null) {
+                    Text(
+                      text = linkedInError.orEmpty(),
+                      fontFamily = FontFamily.SansSerif,
+                      fontSize = 11.5.sp,
+                      color = MonolithError,
+                      modifier = Modifier.padding(horizontal = 4.dp),
+                    )
+                  }
+                }
+              }
+
+              // Especificaciones en cuadrícula compacta Bento (2 arriba + 1 abajo, cero recortes en 360dp-412dp)
+              Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+              ) {
+                Row(
+                  modifier = Modifier.fillMaxWidth(),
+                  horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                  BentoSpecTile(
+                    icon = Icons.Outlined.Smartphone,
+                    label = "Plataforma",
+                    value = "Android · Compose",
+                    modifier = Modifier.weight(1f),
+                  )
+                  BentoSpecTile(
+                    icon = Icons.Outlined.GraphicEq,
+                    label = "Acústica",
+                    value = "Motor 10 bandas",
+                    modifier = Modifier.weight(1f),
+                  )
+                }
+
+                BentoWideSpecTile(
+                  icon = Icons.Outlined.Layers,
+                  label = "Diseño",
+                  value = "Obsidian UI",
+                  modifier = Modifier.fillMaxWidth(),
+                )
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  if (showGeminiKeyDialog) {
+    GeminiApiKeyDialog(
+      geminiKeyStatus = geminiKeyStatus,
+      onSave = { newKey ->
+        onSaveGeminiApiKey(newKey)
+        showGeminiKeyDialog = false
+      },
+      onClear = {
+        onClearGeminiApiKey()
+        showGeminiKeyDialog = false
+      },
+      onDismiss = { showGeminiKeyDialog = false },
+    )
+  }
+}
+
+@Composable
+private fun GeminiApiKeyDialog(
+  geminiKeyStatus: GeminiKeyStatus,
+  onSave: (String) -> Unit,
+  onClear: () -> Unit,
+  onDismiss: () -> Unit,
+) {
+  var keyInput by remember { mutableStateOf("") }
+  var showKeyText by remember { mutableStateOf(false) }
+
+  AlertDialog(
+    onDismissRequest = onDismiss,
+    containerColor = SheetBackdrop,
+    titleContentColor = InkPrimary,
+    textContentColor = InkSecondary,
+    shape = RoundedCornerShape(22.dp),
+    title = {
+      Text(
+        text = "Gemini API Key (Viernes AI)",
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 16.sp,
+        color = InkPrimary,
+      )
+    },
+    text = {
+      Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(
+          text =
+            "Tu clave personal se guarda localmente en este dispositivo y tiene prioridad sobre la clave predeterminada de compilación.",
+          fontFamily = FontFamily.SansSerif,
+          fontSize = 12.sp,
+          lineHeight = 17.sp,
+          color = InkSecondary,
+        )
+
+        if (geminiKeyStatus.isConfigured) {
+          Text(
+            text =
+              when (geminiKeyStatus.source) {
+                GeminiKeySource.USER_DATASTORE ->
+                  "Clave actual guardada: ${geminiKeyStatus.maskedPreview}"
+                GeminiKeySource.BUILD_CONFIG ->
+                  "Usando clave predeterminada: ${geminiKeyStatus.maskedPreview}"
+                GeminiKeySource.NONE -> ""
+              },
+            fontFamily = FontFamily.SansSerif,
+            fontSize = 11.5.sp,
+            color = RoseQuartz,
+          )
+        }
+
+        OutlinedTextField(
+          value = keyInput,
+          onValueChange = { keyInput = it },
+          singleLine = true,
+          label = { Text("Nueva API Key de Google Gemini", fontSize = 12.sp) },
+          placeholder = { Text("Pega tu clave aquí...", color = InkSectionLabel, fontSize = 13.sp) },
+          visualTransformation =
+            if (showKeyText) VisualTransformation.None else PasswordVisualTransformation(),
+          trailingIcon = {
+            IconButton(onClick = { showKeyText = !showKeyText }) {
+              Icon(
+                imageVector =
+                  if (showKeyText) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                contentDescription = if (showKeyText) "Ocultar clave" else "Mostrar clave",
+                tint = TitaniumAccent,
+                modifier = Modifier.size(18.dp),
+              )
+            }
+          },
+          colors =
+            OutlinedTextFieldDefaults.colors(
+              focusedTextColor = InkPrimary,
+              unfocusedTextColor = InkPrimary,
+              focusedBorderColor = RoseQuartz,
+              unfocusedBorderColor = MonolithHairline,
+              focusedLabelColor = RoseQuartz,
+              unfocusedLabelColor = InkMuted,
+              cursorColor = RoseQuartz,
+              focusedContainerColor = InnerTonalSurface,
+              unfocusedContainerColor = InnerTonalSurface,
+            ),
+          modifier = Modifier.fillMaxWidth().testTag("gemini_api_key_input"),
+        )
+      }
+    },
+    confirmButton = {
+      TextButton(
+        onClick = { onSave(keyInput) },
+        enabled = keyInput.trim().isNotEmpty(),
+        modifier = Modifier.testTag("gemini_api_key_save_button"),
+      ) {
+        Text(
+          text = "Guardar",
+          fontWeight = FontWeight.SemiBold,
+          color = if (keyInput.trim().isNotEmpty()) IvoryAccent else InkSectionLabel,
+        )
+      }
+    },
+    dismissButton = {
+      Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        if (geminiKeyStatus.source == GeminiKeySource.USER_DATASTORE) {
+          TextButton(
+            onClick = onClear,
+            modifier = Modifier.testTag("gemini_api_key_delete_button"),
+          ) {
+            Text(text = "Borrar", color = MonolithError)
+          }
+        }
+        TextButton(onClick = onDismiss) {
+          Text(text = "Cancelar", color = InkSecondary)
+        }
+      }
+    },
+  )
+}
+
+/**
+ * Riel segmentado unificado estilo Material 3 / Google Settings (#090A0D, padding 3.dp).
+ */
+@Composable
+private fun SegmentedOptionRail(
+  options: List<Pair<Int, String>>,
+  selectedValue: Int,
+  tagPrefix: String,
+  tagSuffix: String,
+  onSelect: (Int) -> Unit,
+) {
+  val railShape = RoundedCornerShape(14.dp)
+  Row(
+    modifier =
+      Modifier.fillMaxWidth()
+        .clip(railShape)
+        .background(SegmentedRailSurface)
+        .border(0.5.dp, SegmentedRailBorder, railShape)
+        .padding(3.dp),
+    horizontalArrangement = Arrangement.spacedBy(3.dp),
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
+    options.forEach { (value, label) ->
+      val selected = selectedValue == value
+      val bgColor by
+        animateColorAsState(
+          targetValue = if (selected) IvoryAccent else Color.Transparent,
+          animationSpec = tween(180),
+          label = "segment_bg_${tagPrefix}_$value",
+        )
+      val fgColor by
+        animateColorAsState(
+          targetValue = if (selected) MonolithBlack else InkSecondary,
+          animationSpec = tween(180),
+          label = "segment_fg_${tagPrefix}_$value",
+        )
+
+      val itemShape = RoundedCornerShape(11.dp)
+      Box(
+        modifier =
+          Modifier.weight(1f)
+            .height(34.dp)
+            .clip(itemShape)
+            .background(bgColor)
+            .obsidianPress(targetScale = 0.96f, role = Role.Button, onClick = { onSelect(value) })
+            .padding(horizontal = 4.dp)
+            .testTag("${tagPrefix}_${value}${tagSuffix}"),
+        contentAlignment = Alignment.Center,
+      ) {
+        Text(
+          text = label,
+          fontFamily = FontFamily.SansSerif,
+          fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+          fontSize = 12.sp,
+          color = fgColor,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+      }
+    }
+  }
+}
+
+/**
+ * Emblema geométrico minimalista de onda acústica en blanco marfil y plata titanio.
+ */
+@Composable
+private fun AcousticWaveEmblem(modifier: Modifier = Modifier) {
+  Canvas(modifier = modifier) {
+    val heights = floatArrayOf(0.36f, 0.72f, 1.0f, 0.64f, 0.34f)
+    val count = heights.size
+    val barWidth = size.width * 0.115f
+    val totalBarsWidth = barWidth * count
+    val gap = (size.width - totalBarsWidth) / (count - 1)
+    val radius = CornerRadius(barWidth * 0.5f, barWidth * 0.5f)
+
+    for (i in 0 until count) {
+      val barH = size.height * heights[i]
+      val x = i * (barWidth + gap)
+      val y = (size.height - barH) * 0.5f
+      val color = if (i == 2) IvoryAccent else TitaniumAccent.copy(alpha = if (i == 1 || i == 3) 0.9f else 0.55f)
+      drawRoundRect(
+        color = color,
+        topLeft = Offset(x, y),
+        size = Size(barWidth, barH),
+        cornerRadius = radius,
+      )
+    }
+  }
+}
+
+@Composable
+private fun BentoSpecTile(
+  icon: ImageVector,
+  label: String,
+  value: String,
+  modifier: Modifier = Modifier,
+) {
+  val tileShape = RoundedCornerShape(12.dp)
+  Column(
+    modifier =
+      modifier
+        .clip(tileShape)
+        .background(InnerTonalSurface)
+        .border(0.5.dp, InnerTonalBorder, tileShape)
+        .padding(10.dp),
+    verticalArrangement = Arrangement.spacedBy(4.dp),
+  ) {
+    Row(
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+      Icon(
+        imageVector = icon,
+        contentDescription = null,
+        tint = TitaniumAccent,
+        modifier = Modifier.size(14.dp),
+      )
+      Text(
+        text = label,
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.Medium,
+        fontSize = 10.sp,
+        color = InkSectionLabel,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+      )
+    }
+    Text(
+      text = value,
+      fontFamily = FontFamily.SansSerif,
+      fontWeight = FontWeight.Medium,
+      fontSize = 11.5.sp,
+      color = SpecValueInk,
+      maxLines = 1,
+      overflow = TextOverflow.Ellipsis,
+    )
+  }
+}
+
+@Composable
+private fun BentoWideSpecTile(
+  icon: ImageVector,
+  label: String,
+  value: String,
+  modifier: Modifier = Modifier,
+) {
+  val tileShape = RoundedCornerShape(12.dp)
+  Row(
+    modifier =
+      modifier
+        .clip(tileShape)
+        .background(InnerTonalSurface)
+        .border(0.5.dp, InnerTonalBorder, tileShape)
+        .padding(horizontal = 12.dp, vertical = 10.dp),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.SpaceBetween,
+  ) {
+    Row(
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+      Icon(
+        imageVector = icon,
+        contentDescription = null,
+        tint = TitaniumAccent,
+        modifier = Modifier.size(14.dp),
+      )
+      Text(
+        text = label,
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.Medium,
+        fontSize = 10.sp,
+        color = InkSectionLabel,
+        maxLines = 1,
+      )
+    }
+    Text(
+      text = value,
+      fontFamily = FontFamily.SansSerif,
+      fontWeight = FontWeight.Medium,
+      fontSize = 11.5.sp,
+      color = SpecValueInk,
+      maxLines = 1,
+      overflow = TextOverflow.Ellipsis,
+    )
+  }
+}
+
+private fun inferSleepTimerBucketMinutes(remainingSec: Int): Int {
+  val remainingMin = (remainingSec + 59) / 60
+  return when {
+    remainingMin <= 0 -> 0
+    remainingMin <= 15 -> 15
+    remainingMin <= 30 -> 30
+    else -> 60
+  }
+}
+
+private fun formatCountdownSeconds(remainingSec: Int): String {
+  val totalSeconds = remainingSec.coerceAtLeast(0)
+  val minutes = totalSeconds / 60
+  val seconds = totalSeconds % 60
+  return String.format(Locale.getDefault(), "%02d:%02d", minutes, seconds)
+}
