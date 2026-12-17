@@ -1,70 +1,259 @@
 package com.example.data.streaming
 
+import android.util.Log
 import com.example.model.Track
-import com.squareup.moshi.Moshi
-import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
 import java.io.IOException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import java.util.concurrent.TimeUnit
+import javax.net.ssl.SSLException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
+import okhttp3.Request
 import retrofit2.HttpException
-import retrofit2.Retrofit
-import retrofit2.converter.moshi.MoshiConverterFactory
 
 /**
- * Repositorio para consultar tendencias y búsquedas en la API pública de Audius con manejo
- * limpio de errores de red y timeouts adecuados sin afectar el catálogo local.
+ * Repositorio directo para consultar tendencias y búsquedas en la API pública de Audius v1.
+ *
+ * - Deserialización libre de reflexión vía [AudiusResponseParser] (sin `kotlin-reflect` ni fallos
+ *   atómicos de lista cuando una pista individual llega malformada).
+ * - Conmutación automática (failover) entre nodos oficiales de Audius ante HTTP 403/429/5xx,
+ *   retos HTML intermedios, timeouts o fallos de conexión, recordando el último nodo saludable.
+ * - Cabeceras HTTP explícitas (`Accept: application/json`, `User-Agent`) y parámetro `limit` para
+ *   reducir latencia y evitar payloads inflados en redes móviles.
+ * - Mantiene compatibilidad con inyección opcional de [AudiusApiService] para pruebas.
  */
-class AudiusRepository(
-  private val apiService: AudiusApiService = createDefaultService(),
-) {
+class AudiusRepository {
+
+  private val injectedApiService: AudiusApiService?
+  private val okHttpClient: OkHttpClient
+  private val candidateHosts: List<String>
+  private val ioDispatcher: CoroutineDispatcher
+
+  @Volatile private var preferredHost: String? = null
+
+  constructor(
+    okHttpClient: OkHttpClient = createDefaultClient(),
+    candidateHosts: List<String> = AudiusApiService.DISCOVERY_HOSTS,
+    ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+  ) {
+    this.injectedApiService = null
+    this.okHttpClient = okHttpClient
+    this.ioDispatcher = ioDispatcher
+    this.candidateHosts =
+      candidateHosts
+        .map { it.trim().trimEnd('/') }
+        .filter { it.startsWith("https://", ignoreCase = true) }
+        .distinct()
+        .ifEmpty { AudiusApiService.DISCOVERY_HOSTS }
+  }
+
+  constructor(
+    apiService: AudiusApiService,
+    ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+  ) {
+    this.injectedApiService = apiService
+    this.okHttpClient = createDefaultClient()
+    this.candidateHosts = AudiusApiService.DISCOVERY_HOSTS
+    this.ioDispatcher = ioDispatcher
+  }
 
   suspend fun fetchTrending(): Result<List<Track>> =
-    withContext(Dispatchers.IO) {
-      try {
-        val response = apiService.getTrendingTracks(appName = AudiusApiService.AUDIUS_APP_NAME)
-        val tracks =
-          response.data
-            .orEmpty()
-            .mapNotNull { AudiusTrackMapper.toDomainTrack(it) }
-            .distinctBy { it.id }
-            .take(40)
-        Result.success(tracks)
-      } catch (ce: CancellationException) {
-        throw ce
-      } catch (t: Throwable) {
-        Result.failure(Exception(toUserFriendlyError(t), t))
+    withContext(ioDispatcher) {
+      val customService = injectedApiService
+      if (customService != null) {
+        return@withContext executeViaInjectedService {
+          customService.getTrendingTracks(
+            appName = AudiusApiService.AUDIUS_APP_NAME,
+            limit = AudiusApiService.DEFAULT_TRENDING_LIMIT,
+          )
+        }
       }
+
+      executeWithFailover(
+        pathSegments = listOf("v1", "tracks", "trending"),
+        queryParams =
+          mapOf(
+            "app_name" to AudiusApiService.AUDIUS_APP_NAME,
+            "limit" to AudiusApiService.DEFAULT_TRENDING_LIMIT.toString(),
+          ),
+      )
     }
 
   suspend fun searchTracks(query: String): Result<List<Track>> =
-    withContext(Dispatchers.IO) {
+    withContext(ioDispatcher) {
       val cleanQuery = query.trim().take(80)
       if (cleanQuery.isEmpty()) {
         return@withContext fetchTrending()
       }
-      try {
-        val response =
-          apiService.searchTracks(
+
+      val customService = injectedApiService
+      if (customService != null) {
+        return@withContext executeViaInjectedService {
+          customService.searchTracks(
             query = cleanQuery,
             appName = AudiusApiService.AUDIUS_APP_NAME,
+            limit = AudiusApiService.DEFAULT_SEARCH_LIMIT,
           )
-        val tracks =
-          response.data
-            .orEmpty()
-            .mapNotNull { AudiusTrackMapper.toDomainTrack(it) }
-            .distinctBy { it.id }
-            .take(40)
-        Result.success(tracks)
+        }
+      }
+
+      executeWithFailover(
+        pathSegments = listOf("v1", "tracks", "search"),
+        queryParams =
+          mapOf(
+            "query" to cleanQuery,
+            "app_name" to AudiusApiService.AUDIUS_APP_NAME,
+            "limit" to AudiusApiService.DEFAULT_SEARCH_LIMIT.toString(),
+          ),
+      )
+    }
+
+  private suspend fun executeViaInjectedService(
+    call: suspend () -> AudiusTracksResponse,
+  ): Result<List<Track>> {
+    return try {
+      val response = call()
+      val tracks =
+        response.data
+          .orEmpty()
+          .mapNotNull { AudiusTrackMapper.toDomainTrack(it, AudiusApiService.BASE_URL) }
+          .distinctBy { it.id }
+          .take(MAX_TRACKS)
+      Result.success(tracks)
+    } catch (ce: CancellationException) {
+      throw ce
+    } catch (t: Throwable) {
+      logWarning("Audius injected service failed: ${t.javaClass.simpleName}: ${t.message}")
+      Result.failure(Exception(toUserFriendlyError(t), t))
+    }
+  }
+
+  private fun executeWithFailover(
+    pathSegments: List<String>,
+    queryParams: Map<String, String>,
+  ): Result<List<Track>> {
+    val hostsToTry = buildOrderedHosts()
+    var lastError: Throwable? = null
+
+    for (host in hostsToTry) {
+      try {
+        val tracks = fetchFromHost(host, pathSegments, queryParams)
+        preferredHost = host
+        return Result.success(tracks)
       } catch (ce: CancellationException) {
         throw ce
       } catch (t: Throwable) {
-        Result.failure(Exception(toUserFriendlyError(t), t))
+        lastError = t
+        if (preferredHost == host) {
+          preferredHost = null
+        }
+        logWarning("Audius host $host failed: ${t.javaClass.simpleName}: ${t.message}")
+        if (!shouldTryNextHost(t)) {
+          break
+        }
       }
+    }
+
+    // Último intento: consultar el índice de descubrimiento de Audius por si hay nodos frescos
+    val dynamicHosts = fetchDynamicDiscoveryHosts().filter { it !in hostsToTry }
+    for (host in dynamicHosts) {
+      try {
+        val tracks = fetchFromHost(host, pathSegments, queryParams)
+        preferredHost = host
+        return Result.success(tracks)
+      } catch (ce: CancellationException) {
+        throw ce
+      } catch (t: Throwable) {
+        lastError = t
+        logWarning("Audius dynamic host $host failed: ${t.javaClass.simpleName}: ${t.message}")
+      }
+    }
+
+    val failure = lastError ?: IOException("No se encontró ningún nodo saludable de Audius.")
+    return Result.failure(Exception(toUserFriendlyError(failure), failure))
+  }
+
+  private fun buildOrderedHosts(): List<String> {
+    val cached = preferredHost
+    if (cached == null) return candidateHosts
+    return buildList {
+      add(cached)
+      candidateHosts.forEach { if (it != cached) add(it) }
+    }
+  }
+
+  private fun fetchFromHost(
+    host: String,
+    pathSegments: List<String>,
+    queryParams: Map<String, String>,
+  ): List<Track> {
+    val baseHttpUrl =
+      host.toHttpUrlOrNull()
+        ?: throw AudiusApiException("Host de Audius inválido: $host", isRetryable = true)
+
+    val urlBuilder = baseHttpUrl.newBuilder()
+    pathSegments.forEach { segment -> urlBuilder.addPathSegment(segment) }
+    queryParams.forEach { (key, value) -> urlBuilder.addQueryParameter(key, value) }
+
+    val request =
+      Request.Builder()
+        .url(urlBuilder.build())
+        .header("Accept", "application/json")
+        .header("User-Agent", USER_AGENT)
+        .get()
+        .build()
+
+    okHttpClient.newCall(request).execute().use { response ->
+      val bodyText = response.body?.string().orEmpty()
+      if (!response.isSuccessful) {
+        val code = response.code
+        val retryable = code == 403 || code == 408 || code == 429 || code in 500..599
+        throw AudiusApiException(
+          message = "Audius respondió HTTP $code en $host.",
+          httpCode = code,
+          isRetryable = retryable,
+        )
+      }
+
+      val dtos = AudiusResponseParser.parseTracksResponse(bodyText)
+      val apiV1BaseUrl = AudiusTrackMapper.normalizeApiV1BaseUrl(host)
+      return dtos
+        .mapNotNull { AudiusTrackMapper.toDomainTrack(it, apiV1BaseUrl) }
+        .distinctBy { it.id }
+        .take(MAX_TRACKS)
+    }
+  }
+
+  private fun fetchDynamicDiscoveryHosts(): List<String> {
+    return runCatching {
+        val request =
+          Request.Builder()
+            .url(AudiusApiService.DEFAULT_HOST)
+            .header("Accept", "application/json")
+            .header("User-Agent", USER_AGENT)
+            .get()
+            .build()
+        okHttpClient.newCall(request).execute().use { response ->
+          if (!response.isSuccessful) return@use emptyList()
+          AudiusResponseParser.parseDiscoveryHosts(response.body?.string().orEmpty())
+        }
+      }
+      .getOrDefault(emptyList())
+  }
+
+  private fun shouldTryNextHost(error: Throwable): Boolean =
+    when (error) {
+      is AudiusApiException -> error.isRetryable
+      is SocketTimeoutException -> true
+      is UnknownHostException -> true
+      is SSLException -> true
+      is IOException -> true
+      else -> false
     }
 
   private fun toUserFriendlyError(error: Throwable): String =
@@ -73,6 +262,18 @@ class AudiusRepository(
         "No se pudo conectar con Audius. Verifica tu conexión a internet."
       is SocketTimeoutException ->
         "La respuesta de Audius tardó demasiado. Intenta nuevamente."
+      is SSLException ->
+        "No se pudo establecer una conexión segura con Audius. Verifica fecha/hora o red."
+      is AudiusApiException -> {
+        when (error.httpCode) {
+          403 -> "Audius rechazó temporalmente la solicitud (HTTP 403). Intenta de nuevo."
+          429 -> "Demasiadas solicitudes a Audius (HTTP 429). Espera unos segundos e intenta de nuevo."
+          in 500..599 ->
+            "Los servidores de Audius no están disponibles en este momento (HTTP ${error.httpCode})."
+          null -> "Audius devolvió una respuesta inesperada. Intenta nuevamente."
+          else -> "El servicio de Audius devolvió un error (HTTP ${error.httpCode})."
+        }
+      }
       is HttpException ->
         "El servicio de Audius no está disponible en este momento (HTTP ${error.code()})."
       is IOException ->
@@ -81,24 +282,23 @@ class AudiusRepository(
         "No se pudo cargar el catálogo de Audius en este momento."
     }
 
+  private fun logWarning(message: String) {
+    runCatching { Log.w(TAG, message) }
+  }
+
   companion object {
-    private fun createDefaultService(): AudiusApiService {
-      val okHttpClient =
-        OkHttpClient.Builder()
-          .connectTimeout(12, TimeUnit.SECONDS)
-          .readTimeout(15, TimeUnit.SECONDS)
-          .writeTimeout(15, TimeUnit.SECONDS)
-          .retryOnConnectionFailure(true)
-          .build()
+    private const val TAG = "AudiusRepository"
+    private const val MAX_TRACKS = 40
+    const val USER_AGENT = "MyFlow/1.0 (Android; AudiusClient)"
 
-      val moshi = Moshi.Builder().addLast(KotlinJsonAdapterFactory()).build()
-
-      return Retrofit.Builder()
-        .baseUrl(AudiusApiService.BASE_URL)
-        .client(okHttpClient)
-        .addConverterFactory(MoshiConverterFactory.create(moshi))
+    private fun createDefaultClient(): OkHttpClient =
+      OkHttpClient.Builder()
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(15, TimeUnit.SECONDS)
+        .writeTimeout(15, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(true)
+        .followRedirects(true)
+        .followSslRedirects(true)
         .build()
-        .create(AudiusApiService::class.java)
-    }
   }
 }

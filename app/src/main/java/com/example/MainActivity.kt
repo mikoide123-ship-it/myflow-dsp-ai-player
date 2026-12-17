@@ -314,6 +314,7 @@ fun ProMusicApp(viewModel: ProMusicViewModel = viewModel()) {
                 onRequestAudioPermission = { permissionLauncher.launch(permissionsToRequest) },
                 onRefreshLibrary = viewModel::refreshLocalLibrary,
                 onSearchChange = viewModel::onSearchQueryChange,
+                onSearchSubmit = viewModel::onSearchSubmit,
                 onSelectSourceMode = viewModel::onSelectSourceMode,
                 onRetryStreaming = viewModel::retryAudiusStreaming,
                 onSelectTab = viewModel::onSelectTab,

@@ -176,7 +176,10 @@ fun AudiusStreamingContent(
     return
   }
 
-  if (streamingState.isLoading && streamingState.tracks.isEmpty()) {
+  if ((streamingState.isLoading || !streamingState.hasLoadedOnce) &&
+    streamingState.errorMessage == null &&
+    streamingState.tracks.isEmpty()
+  ) {
     Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
       Column(
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -200,7 +203,7 @@ fun AudiusStreamingContent(
     ) {
       StreamingStateCard(
         icon = Icons.Outlined.WifiOff,
-        title = "Sin conexión con Audius",
+        title = "No se pudo cargar Audius",
         message = streamingState.errorMessage,
         actionLabel = "Reintentar",
         actionTag = "streaming_retry_button",

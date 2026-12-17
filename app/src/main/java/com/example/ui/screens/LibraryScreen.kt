@@ -27,6 +27,8 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
@@ -60,8 +62,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -120,7 +124,9 @@ fun LibraryScreen(
   onSignInProfile: (String, String, String) -> Unit,
   onSignOutProfile: () -> Unit,
   modifier: Modifier = Modifier,
+  onSearchSubmit: () -> Unit = {},
 ) {
+  val focusManager = LocalFocusManager.current
   var selectedAlbum by remember { mutableStateOf<String?>(null) }
   var selectedArtist by remember { mutableStateOf<String?>(null) }
   var trackForTagEdit by remember { mutableStateOf<Track?>(null) }
@@ -295,6 +301,14 @@ fun LibraryScreen(
               singleLine = true,
               textStyle = MaterialTheme.typography.bodyMedium.copy(color = InkPrimary),
               cursorBrush = SolidColor(IvoryAccent),
+              keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+              keyboardActions =
+                KeyboardActions(
+                  onSearch = {
+                    focusManager.clearFocus()
+                    onSearchSubmit()
+                  }
+                ),
               modifier = Modifier.fillMaxWidth().testTag("library_search_input"),
             )
           }
