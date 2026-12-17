@@ -392,4 +392,86 @@ class AudiusDirectStreamingTest {
       assertEquals("audius_online1", store.streamingState.value.tracks.first().id)
       store.clear()
     }
+
+  @Test
+  fun `audius repository diagnostics stateflow tracks active host http code error message and timestamp`() =
+    runTest {
+      var shouldFailAll = false
+      var fakeNow = 1_700_000_000_000L
+
+      val interceptor = Interceptor { chain ->
+        val req = chain.request()
+        if (shouldFailAll) {
+          return@Interceptor jsonResponse(req, 503, "Service Unavailable", contentType = "text/plain")
+        }
+        when (req.url.host) {
+          "node1.audius.test" ->
+            jsonResponse(req, 429, "Too Many Requests", contentType = "text/plain")
+          "node2.audius.test" ->
+            jsonResponse(
+              req,
+              200,
+              """
+              {
+                "data": [
+                  {
+                    "id": "diag1",
+                    "title": "Diagnostic Track",
+                    "duration": 180,
+                    "genre": "Electronic",
+                    "is_streamable": true,
+                    "user": { "name": "Test Artist" }
+                  }
+                ]
+              }
+              """.trimIndent(),
+            )
+          else -> jsonResponse(req, 503, "Unavailable", contentType = "text/plain")
+        }
+      }
+
+      val repo =
+        AudiusRepository(
+          okHttpClient = OkHttpClient.Builder().addInterceptor(interceptor).build(),
+          candidateHosts = listOf("https://node1.audius.test", "https://node2.audius.test"),
+          ioDispatcher = StandardTestDispatcher(testScheduler),
+          clockMs = { fakeNow },
+        )
+
+      // Estado inicial limpio
+      assertEquals(null, repo.diagnostics.value.activeHost)
+      assertEquals(null, repo.diagnostics.value.lastHttpCode)
+      assertEquals(null, repo.diagnostics.value.lastErrorMessage)
+      assertEquals(0L, repo.diagnostics.value.lastUpdatedAtMs)
+
+      // 1. Failover exitoso (node1 -> 429, node2 -> 200)
+      fakeNow = 1_700_000_001_000L
+      val okResult = repo.fetchTrending()
+      assertTrue(okResult.isSuccess)
+      assertEquals("https://node2.audius.test", repo.diagnostics.value.activeHost)
+      assertEquals(200, repo.diagnostics.value.lastHttpCode)
+      assertNull(repo.diagnostics.value.lastErrorMessage)
+      assertEquals(1_700_000_001_000L, repo.diagnostics.value.lastUpdatedAtMs)
+
+      // 2. Fallo total (503 en todos los nodos) actualiza lastHttpCode, lastErrorMessage y timestamp
+      shouldFailAll = true
+      fakeNow = 1_700_000_002_500L
+      val failResult = repo.searchTracks("techno")
+      assertTrue(failResult.isFailure)
+      assertNull(repo.diagnostics.value.activeHost)
+      assertEquals(503, repo.diagnostics.value.lastHttpCode)
+      assertNotNull(repo.diagnostics.value.lastErrorMessage)
+      assertTrue(repo.diagnostics.value.lastErrorMessage!!.contains("503"))
+      assertEquals(1_700_000_002_500L, repo.diagnostics.value.lastUpdatedAtMs)
+
+      // 3. Recuperación limpia lastErrorMessage y actualiza activeHost y lastHttpCode
+      shouldFailAll = false
+      fakeNow = 1_700_000_005_000L
+      val recovered = repo.searchTracks("techno")
+      assertTrue(recovered.isSuccess)
+      assertEquals("https://node2.audius.test", repo.diagnostics.value.activeHost)
+      assertEquals(200, repo.diagnostics.value.lastHttpCode)
+      assertNull(repo.diagnostics.value.lastErrorMessage)
+      assertEquals(1_700_000_005_000L, repo.diagnostics.value.lastUpdatedAtMs)
+    }
 }

@@ -10,11 +10,24 @@ import javax.net.ssl.SSLException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import retrofit2.HttpException
+
+/**
+ * Estado observable de diagnóstico del cliente Audius para depuración y micro-paneles en Ajustes.
+ */
+data class AudiusDiagnostics(
+  val activeHost: String? = null,
+  val lastHttpCode: Int? = null,
+  val lastErrorMessage: String? = null,
+  val lastUpdatedAtMs: Long = 0L,
+)
 
 /**
  * Repositorio directo para consultar tendencias y búsquedas en la API pública de Audius v1.
@@ -25,25 +38,38 @@ import retrofit2.HttpException
  *   retos HTML intermedios, timeouts o fallos de conexión, recordando el último nodo saludable.
  * - Cabeceras HTTP explícitas (`Accept: application/json`, `User-Agent`) y parámetro `limit` para
  *   reducir latencia y evitar payloads inflados en redes móviles.
+ * - Expone [diagnostics] en un [StateFlow] de solo lectura con el último host activo, código HTTP,
+ *   mensaje de error y marca de tiempo.
  * - Mantiene compatibilidad con inyección opcional de [AudiusApiService] para pruebas.
  */
 class AudiusRepository {
+
+  private data class HostFetchResult(
+    val tracks: List<Track>,
+    val httpCode: Int,
+  )
 
   private val injectedApiService: AudiusApiService?
   private val okHttpClient: OkHttpClient
   private val candidateHosts: List<String>
   private val ioDispatcher: CoroutineDispatcher
+  private val clockMs: () -> Long
 
   @Volatile private var preferredHost: String? = null
+
+  private val _diagnostics = MutableStateFlow(AudiusDiagnostics())
+  val diagnostics: StateFlow<AudiusDiagnostics> = _diagnostics.asStateFlow()
 
   constructor(
     okHttpClient: OkHttpClient = createDefaultClient(),
     candidateHosts: List<String> = AudiusApiService.DISCOVERY_HOSTS,
     ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    clockMs: () -> Long = { System.currentTimeMillis() },
   ) {
     this.injectedApiService = null
     this.okHttpClient = okHttpClient
     this.ioDispatcher = ioDispatcher
+    this.clockMs = clockMs
     this.candidateHosts =
       candidateHosts
         .map { it.trim().trimEnd('/') }
@@ -55,11 +81,13 @@ class AudiusRepository {
   constructor(
     apiService: AudiusApiService,
     ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    clockMs: () -> Long = { System.currentTimeMillis() },
   ) {
     this.injectedApiService = apiService
     this.okHttpClient = createDefaultClient()
     this.candidateHosts = AudiusApiService.DISCOVERY_HOSTS
     this.ioDispatcher = ioDispatcher
+    this.clockMs = clockMs
   }
 
   suspend fun fetchTrending(): Result<List<Track>> =
@@ -124,12 +152,15 @@ class AudiusRepository {
           .mapNotNull { AudiusTrackMapper.toDomainTrack(it, AudiusApiService.BASE_URL) }
           .distinctBy { it.id }
           .take(MAX_TRACKS)
+      recordDiagnosticsSuccess(host = AudiusApiService.DEFAULT_HOST, httpCode = 200)
       Result.success(tracks)
     } catch (ce: CancellationException) {
       throw ce
     } catch (t: Throwable) {
       logWarning("Audius injected service failed: ${t.javaClass.simpleName}: ${t.message}")
-      Result.failure(Exception(toUserFriendlyError(t), t))
+      val userMessage = toUserFriendlyError(t)
+      recordDiagnosticsFailure(error = t, userMessage = userMessage)
+      Result.failure(Exception(userMessage, t))
     }
   }
 
@@ -142,9 +173,10 @@ class AudiusRepository {
 
     for (host in hostsToTry) {
       try {
-        val tracks = fetchFromHost(host, pathSegments, queryParams)
+        val fetched = fetchFromHost(host, pathSegments, queryParams)
         preferredHost = host
-        return Result.success(tracks)
+        recordDiagnosticsSuccess(host = host, httpCode = fetched.httpCode)
+        return Result.success(fetched.tracks)
       } catch (ce: CancellationException) {
         throw ce
       } catch (t: Throwable) {
@@ -163,9 +195,10 @@ class AudiusRepository {
     val dynamicHosts = fetchDynamicDiscoveryHosts().filter { it !in hostsToTry }
     for (host in dynamicHosts) {
       try {
-        val tracks = fetchFromHost(host, pathSegments, queryParams)
+        val fetched = fetchFromHost(host, pathSegments, queryParams)
         preferredHost = host
-        return Result.success(tracks)
+        recordDiagnosticsSuccess(host = host, httpCode = fetched.httpCode)
+        return Result.success(fetched.tracks)
       } catch (ce: CancellationException) {
         throw ce
       } catch (t: Throwable) {
@@ -175,8 +208,37 @@ class AudiusRepository {
     }
 
     val failure = lastError ?: IOException("No se encontró ningún nodo saludable de Audius.")
-    return Result.failure(Exception(toUserFriendlyError(failure), failure))
+    val userMessage = toUserFriendlyError(failure)
+    recordDiagnosticsFailure(error = failure, userMessage = userMessage)
+    return Result.failure(Exception(userMessage, failure))
   }
+
+  private fun recordDiagnosticsSuccess(host: String, httpCode: Int) {
+    _diagnostics.value =
+      AudiusDiagnostics(
+        activeHost = host,
+        lastHttpCode = httpCode,
+        lastErrorMessage = null,
+        lastUpdatedAtMs = clockMs(),
+      )
+  }
+
+  private fun recordDiagnosticsFailure(error: Throwable, userMessage: String) {
+    _diagnostics.value =
+      AudiusDiagnostics(
+        activeHost = preferredHost,
+        lastHttpCode = extractHttpCode(error),
+        lastErrorMessage = userMessage,
+        lastUpdatedAtMs = clockMs(),
+      )
+  }
+
+  private fun extractHttpCode(error: Throwable): Int? =
+    when (error) {
+      is AudiusApiException -> error.httpCode
+      is HttpException -> error.code()
+      else -> null
+    }
 
   private fun buildOrderedHosts(): List<String> {
     val cached = preferredHost
@@ -191,7 +253,7 @@ class AudiusRepository {
     host: String,
     pathSegments: List<String>,
     queryParams: Map<String, String>,
-  ): List<Track> {
+  ): HostFetchResult {
     val baseHttpUrl =
       host.toHttpUrlOrNull()
         ?: throw AudiusApiException("Host de Audius inválido: $host", isRetryable = true)
@@ -222,10 +284,12 @@ class AudiusRepository {
 
       val dtos = AudiusResponseParser.parseTracksResponse(bodyText)
       val apiV1BaseUrl = AudiusTrackMapper.normalizeApiV1BaseUrl(host)
-      return dtos
-        .mapNotNull { AudiusTrackMapper.toDomainTrack(it, apiV1BaseUrl) }
-        .distinctBy { it.id }
-        .take(MAX_TRACKS)
+      val tracks =
+        dtos
+          .mapNotNull { AudiusTrackMapper.toDomainTrack(it, apiV1BaseUrl) }
+          .distinctBy { it.id }
+          .take(MAX_TRACKS)
+      return HostFetchResult(tracks = tracks, httpCode = response.code)
     }
   }
 

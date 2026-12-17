@@ -19,6 +19,7 @@ import com.example.data.audio.MusicRepository
 import com.example.data.audio.ViernesDjEngine
 import com.example.data.local.ProMusicDatabase
 import com.example.data.local.SettingsDataStore
+import com.example.data.streaming.AudiusDiagnostics
 import com.example.data.streaming.AudiusRepository
 import com.example.model.AudioOutputDeviceInfo
 import com.example.model.DspSettings
@@ -90,6 +91,7 @@ class ProMusicViewModel(application: Application) : AndroidViewModel(application
   val dspTelemetry: StateFlow<DspTelemetryState> = dspController.telemetry
   val activeAudioSessionId: StateFlow<Int> = dspController.audioSessionId
   val dspSessionBinding: StateFlow<AudioSessionBindingState> = dspController.sessionBindingState
+  val audiusDiagnostics: StateFlow<AudiusDiagnostics> = audiusRepository.diagnostics
 
   private val playbackController =
     PlaybackController(application) { startedTrackId ->

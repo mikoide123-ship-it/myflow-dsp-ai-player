@@ -2,6 +2,7 @@ package com.example.ui
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.streaming.AudiusDiagnostics
 import com.example.data.streaming.AudiusRepository
 import com.example.model.StreamingUiState
 import java.util.concurrent.atomic.AtomicLong
@@ -32,6 +33,8 @@ class DirectAudiusStreamingStore(
 
   private val _streamingState = MutableStateFlow(StreamingUiState())
   val streamingState: StateFlow<StreamingUiState> = _streamingState.asStateFlow()
+
+  val diagnostics: StateFlow<AudiusDiagnostics> = audiusRepository.diagnostics
 
   private val requestSeq = AtomicLong(0L)
   private var activeFetchJob: Job? = null
@@ -189,6 +192,7 @@ class StreamingViewModel(
 
   val searchQuery: StateFlow<String> = store.searchQuery
   val streamingState: StateFlow<StreamingUiState> = store.streamingState
+  val diagnostics: StateFlow<AudiusDiagnostics> = store.diagnostics
 
   fun onStreamingTabVisibilityChanged(visible: Boolean) =
     store.onStreamingTabVisibilityChanged(visible)
