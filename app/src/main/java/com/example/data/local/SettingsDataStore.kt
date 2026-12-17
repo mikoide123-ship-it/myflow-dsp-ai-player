@@ -372,6 +372,8 @@ class SettingsDataStore(private val context: Context) {
     fun resolveGeminiApiKey(
       userKey: String?,
       buildConfigKey: String?,
+      allowBuildConfigFallback: Boolean = true,
+      proxyBaseUrl: String? = null,
     ): Pair<String?, GeminiKeyStatus> {
       val cleanUser = userKey?.trim()?.takeIf { it.isNotEmpty() }
       if (cleanUser != null) {
@@ -382,15 +384,28 @@ class SettingsDataStore(private val context: Context) {
           )
       }
 
-      val cleanBuild =
-        buildConfigKey
-          ?.trim()
-          ?.takeIf { it.isNotEmpty() && it.uppercase() !in PLACEHOLDER_KEYS }
-      if (cleanBuild != null) {
-        return cleanBuild to
+      if (allowBuildConfigFallback) {
+        val cleanBuild =
+          buildConfigKey
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() && it.uppercase() !in PLACEHOLDER_KEYS }
+        if (cleanBuild != null) {
+          return cleanBuild to
+            GeminiKeyStatus(
+              source = GeminiKeySource.BUILD_CONFIG,
+              maskedPreview = maskApiKey(cleanBuild),
+            )
+        }
+      }
+
+      val cleanProxy = proxyBaseUrl?.trim()?.takeIf { it.isNotEmpty() }
+      if (cleanProxy != null && com.example.data.ai.GeminiInteractionsClient.isCustomProxyUrl(cleanProxy)) {
+        val proxyHost =
+          cleanProxy.removePrefix("https://").removePrefix("http://").substringBefore("/")
+        return null to
           GeminiKeyStatus(
-            source = GeminiKeySource.BUILD_CONFIG,
-            maskedPreview = maskApiKey(cleanBuild),
+            source = GeminiKeySource.PROXY_BACKEND,
+            maskedPreview = proxyHost.ifBlank { "Cloud Run" },
           )
       }
 

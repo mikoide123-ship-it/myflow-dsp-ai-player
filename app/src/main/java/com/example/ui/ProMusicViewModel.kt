@@ -13,6 +13,10 @@ import com.example.audio.PlaybackController
 import com.example.data.ai.GeminiAgentException
 import com.example.data.ai.GeminiAudioAgentContext
 import com.example.data.ai.GeminiAudioAgentService
+import com.example.data.ai.GeminiDiagnostics
+import com.example.data.ai.GeminiExecutionPolicy
+import com.example.data.ai.GeminiInteractionsClient
+import com.example.data.ai.GeminiLongTaskModel
 import com.example.data.ai.GeminiToolCall
 import com.example.data.ai.LocalTrackHint
 import com.example.data.audio.MusicRepository
@@ -83,7 +87,11 @@ class ProMusicViewModel(application: Application) : AndroidViewModel(application
   private val database = ProMusicDatabase.getInstance(application)
   private val repository = MusicRepository(application, database.proMusicDao())
   private val audiusRepository = AudiusRepository()
-  private val geminiAgentService = GeminiAudioAgentService()
+  private val geminiInteractionsClient =
+    GeminiInteractionsClient(
+      baseUrl = BuildConfig.GEMINI_PROXY_BASE_URL.ifBlank { GeminiInteractionsClient.DEFAULT_BASE_URL }
+    )
+  private val geminiAgentService = GeminiAudioAgentService(interactionsClient = geminiInteractionsClient)
   private val settingsStore = SettingsDataStore(application)
   private val dspController = DspController.getInstance(application)
   private val audioOutputManager = AudioOutputProfileManager(application)
@@ -92,6 +100,7 @@ class ProMusicViewModel(application: Application) : AndroidViewModel(application
   val activeAudioSessionId: StateFlow<Int> = dspController.audioSessionId
   val dspSessionBinding: StateFlow<AudioSessionBindingState> = dspController.sessionBindingState
   val audiusDiagnostics: StateFlow<AudiusDiagnostics> = audiusRepository.diagnostics
+  val geminiDiagnostics: StateFlow<GeminiDiagnostics> = geminiAgentService.diagnostics
 
   private val playbackController =
     PlaybackController(application) { startedTrackId ->
@@ -141,7 +150,9 @@ class ProMusicViewModel(application: Application) : AndroidViewModel(application
       val (_, keyStatus) =
         SettingsDataStore.resolveGeminiApiKey(
           userKey = userKey,
-          buildConfigKey = BuildConfig.GEMINI_API_KEY,
+          buildConfigKey = if (BuildConfig.DEBUG) BuildConfig.GEMINI_API_KEY else null,
+          allowBuildConfigFallback = BuildConfig.DEBUG,
+          proxyBaseUrl = BuildConfig.GEMINI_PROXY_BASE_URL,
         )
       ViernesAiBundle(keyStatus, aiUi, outputDevice, sessionId)
     }
@@ -890,10 +901,35 @@ class ProMusicViewModel(application: Application) : AndroidViewModel(application
   }
 
   /**
-   * Envía un comando de texto o voz a Viernes AI (gemini-4-hydrogen, thinkingLevel = LOW)
+   * Envía un comando de texto o voz a Viernes AI mediante Interactions API
+   * (`gemini-4-hydrogen` con timeout corto -> fallback automático a `gemini-3.5-flash-lite`)
    * y ejecuta las herramientas solicitadas sobre ProAudioDspEngine, Audius y la cola local.
    */
   fun submitViernesAiCommand(rawPrompt: String) {
+    submitViernesAiCommand(
+      rawPrompt = rawPrompt,
+      policy = GeminiExecutionPolicy.FastWithFallback(),
+    )
+  }
+
+  /**
+   * Opción explícita para tareas largas o análisis profundos sin fallback silencioso
+   * (`gemini-4-hydrogen` o `gemini-4-neon` con timeout extendido).
+   */
+  fun submitViernesLongTaskCommand(
+    rawPrompt: String,
+    model: GeminiLongTaskModel = GeminiLongTaskModel.NEON,
+  ) {
+    submitViernesAiCommand(
+      rawPrompt = rawPrompt,
+      policy = GeminiExecutionPolicy.LongTask(model = model),
+    )
+  }
+
+  fun submitViernesAiCommand(
+    rawPrompt: String,
+    policy: GeminiExecutionPolicy,
+  ) {
     val cleanPrompt = rawPrompt.trim()
     if (cleanPrompt.isEmpty()) return
 
@@ -904,10 +940,12 @@ class ProMusicViewModel(application: Application) : AndroidViewModel(application
         val (resolvedKey, _) =
           SettingsDataStore.resolveGeminiApiKey(
             userKey = storedUserKey,
-            buildConfigKey = BuildConfig.GEMINI_API_KEY,
+            buildConfigKey = if (BuildConfig.DEBUG) BuildConfig.GEMINI_API_KEY else null,
+            allowBuildConfigFallback = BuildConfig.DEBUG,
+            proxyBaseUrl = BuildConfig.GEMINI_PROXY_BASE_URL,
           )
 
-        if (resolvedKey == null) {
+        if (resolvedKey == null && !geminiAgentService.isProxyBackend) {
           viernesAiState.value =
             ViernesAiUiState(
               isProcessing = false,
@@ -975,6 +1013,7 @@ class ProMusicViewModel(application: Application) : AndroidViewModel(application
             apiKey = resolvedKey,
             userPrompt = cleanPrompt,
             context = agentContext,
+            policy = policy,
           )
 
         responseResult

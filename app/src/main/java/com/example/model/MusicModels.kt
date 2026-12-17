@@ -221,6 +221,7 @@ data class StreamingUiState(
 enum class GeminiKeySource {
   USER_DATASTORE,
   BUILD_CONFIG,
+  PROXY_BACKEND,
   NONE,
 }
 

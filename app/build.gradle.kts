@@ -17,8 +17,17 @@ android {
     applicationId = "com.aistudio.promusic.kxmpzq"
     minSdk = 24
     targetSdk = 36
-    versionCode = 1
-    versionName = "1.0"
+    versionCode = 2
+    versionName = "1.1"
+
+    val geminiProxyBaseUrl =
+      (project.findProperty("GEMINI_PROXY_BASE_URL") as? String
+          ?: System.getenv("GEMINI_PROXY_BASE_URL")
+          ?: "")
+        .trim()
+        .replace("\\", "\\\\")
+        .replace("\"", "\\\"")
+    buildConfigField("String", "GEMINI_PROXY_BASE_URL", "\"$geminiProxyBaseUrl\"")
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

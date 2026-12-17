@@ -68,6 +68,9 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.BuildConfig
+import com.example.data.ai.GeminiDiagnostics
+import com.example.data.streaming.AudiusDiagnostics
 import com.example.model.GeminiKeySource
 import com.example.model.GeminiKeyStatus
 import com.example.ui.theme.InkMuted
@@ -79,10 +82,14 @@ import com.example.ui.theme.MonolithBlack
 import com.example.ui.theme.MonolithDivider
 import com.example.ui.theme.MonolithError
 import com.example.ui.theme.MonolithHairline
+import com.example.ui.theme.MonolithSurface
 import com.example.ui.theme.MonolithSurfaceActive
 import com.example.ui.theme.RoseQuartz
 import com.example.ui.theme.SectionOverlineStyle
 import com.example.ui.theme.TitaniumAccent
+import com.example.ui.theme.TitaniumMuted
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 
 private val SheetBackdrop = Color(0xFF0C0D11)
@@ -147,6 +154,8 @@ fun AjustesYAcercaSheet(
   crossfadeSeconds: Int,
   sleepTimerRemainingSec: Int?,
   geminiKeyStatus: GeminiKeyStatus,
+  audiusDiagnostics: AudiusDiagnostics = AudiusDiagnostics(),
+  geminiDiagnostics: GeminiDiagnostics = GeminiDiagnostics(),
   onSetCrossfadeSeconds: (Int) -> Unit,
   onSetSleepTimerMinutes: (Int) -> Unit,
   onSaveGeminiApiKey: (String) -> Unit,
@@ -395,7 +404,9 @@ fun AjustesYAcercaSheet(
                       GeminiKeySource.USER_DATASTORE ->
                         "Clave personal · ${geminiKeyStatus.maskedPreview}"
                       GeminiKeySource.BUILD_CONFIG ->
-                        "Clave integrada · ${geminiKeyStatus.maskedPreview}"
+                        "Prueba local · ${geminiKeyStatus.maskedPreview}"
+                      GeminiKeySource.PROXY_BACKEND ->
+                        "Proxy Cloud Run · ${geminiKeyStatus.maskedPreview}"
                       GeminiKeySource.NONE -> "Toca para ingresar tu clave de Gemini"
                     },
                   fontFamily = FontFamily.SansSerif,
@@ -413,13 +424,15 @@ fun AjustesYAcercaSheet(
                 val badgeText =
                   when (geminiKeyStatus.source) {
                     GeminiKeySource.USER_DATASTORE -> "Activa"
-                    GeminiKeySource.BUILD_CONFIG -> "Base"
+                    GeminiKeySource.BUILD_CONFIG -> "Local"
+                    GeminiKeySource.PROXY_BACKEND -> "Proxy"
                     GeminiKeySource.NONE -> "Sin clave"
                   }
                 val badgeColor =
                   when (geminiKeyStatus.source) {
                     GeminiKeySource.USER_DATASTORE -> RoseQuartz
                     GeminiKeySource.BUILD_CONFIG -> TitaniumAccent
+                    GeminiKeySource.PROXY_BACKEND -> RoseQuartz
                     GeminiKeySource.NONE -> InkSectionLabel
                   }
                 Box(
@@ -453,6 +466,25 @@ fun AjustesYAcercaSheet(
               }
             }
           }
+        }
+
+        // =========================================================================
+        // SECCIÓN 1.5 — MICRO-PANEL DE DIAGNÓSTICO (TOTAL BLACK / OBSIDIAN #000000)
+        // =========================================================================
+        Column(
+          modifier = Modifier.fillMaxWidth(),
+          verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          Text(
+            text = "DIAGNÓSTICO DE RED E IA",
+            style = SectionOverlineStyle,
+            modifier = Modifier.padding(horizontal = 4.dp),
+          )
+
+          DiagnosticsMicroPanelCard(
+            audiusDiagnostics = audiusDiagnostics,
+            geminiDiagnostics = geminiDiagnostics,
+          )
         }
 
         // =========================================================================
@@ -530,7 +562,7 @@ fun AjustesYAcercaSheet(
                       contentAlignment = Alignment.Center,
                     ) {
                       Text(
-                        text = "v1.0",
+                        text = "v${BuildConfig.VERSION_NAME}",
                         fontFamily = FontFamily.SansSerif,
                         fontWeight = FontWeight.Medium,
                         fontSize = 10.5.sp,
@@ -787,7 +819,9 @@ private fun GeminiApiKeyDialog(
                 GeminiKeySource.USER_DATASTORE ->
                   "Clave actual guardada: ${geminiKeyStatus.maskedPreview}"
                 GeminiKeySource.BUILD_CONFIG ->
-                  "Usando clave predeterminada: ${geminiKeyStatus.maskedPreview}"
+                  "Usando clave local (debug): ${geminiKeyStatus.maskedPreview}"
+                GeminiKeySource.PROXY_BACKEND ->
+                  "Conectado vía proxy Cloud Run: ${geminiKeyStatus.maskedPreview}"
                 GeminiKeySource.NONE -> ""
               },
             fontFamily = FontFamily.SansSerif,
@@ -1067,3 +1101,292 @@ private fun formatCountdownSeconds(remainingSec: Int): String {
   val seconds = totalSeconds % 60
   return String.format(Locale.getDefault(), "%02d:%02d", minutes, seconds)
 }
+
+/**
+ * Micro-panel discreto de diagnóstico de red e IA en paleta Total Black / Obsidian (#000000),
+ * conectado en vivo a `audiusDiagnostics` y `geminiDiagnostics`.
+ */
+@Composable
+fun DiagnosticsMicroPanelCard(
+  audiusDiagnostics: AudiusDiagnostics,
+  geminiDiagnostics: GeminiDiagnostics,
+  modifier: Modifier = Modifier,
+) {
+  val cardShape = RoundedCornerShape(18.dp)
+  Column(
+    modifier =
+      modifier
+        .fillMaxWidth()
+        .clip(cardShape)
+        .background(MonolithBlack)
+        .border(0.75.dp, MonolithHairline, cardShape)
+        .padding(horizontal = 14.dp, vertical = 12.dp)
+        .testTag("settings_diagnostics_card"),
+    verticalArrangement = Arrangement.spacedBy(10.dp),
+  ) {
+    // Bloque 1 — Audius
+    val audiusHealthy =
+      audiusDiagnostics.lastHttpCode in 200..299 && audiusDiagnostics.lastErrorMessage == null
+    val audiusHasError =
+      !audiusDiagnostics.lastErrorMessage.isNullOrBlank() ||
+        (audiusDiagnostics.lastHttpCode != null && audiusDiagnostics.lastHttpCode !in 200..299)
+    val audiusDotColor =
+      when {
+        audiusHasError -> MonolithError
+        audiusHealthy -> RoseQuartz
+        else -> TitaniumMuted
+      }
+
+    Column(
+      modifier = Modifier.fillMaxWidth().testTag("diagnostics_audius_section"),
+      verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+      ) {
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(7.dp),
+        ) {
+          Box(
+            modifier = Modifier.size(6.dp).clip(CircleShape).background(audiusDotColor)
+          )
+          Text(
+            text = "Audius",
+            fontFamily = FontFamily.SansSerif,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 12.5.sp,
+            color = InkPrimary,
+            maxLines = 1,
+          )
+        }
+
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+          DiagnosticsStatusPill(
+            text = audiusDiagnostics.lastHttpCode?.let { "HTTP $it" } ?: "En espera",
+            isHealthy = audiusHealthy,
+            isError = audiusHasError,
+            tag = "diagnostics_audius_http",
+          )
+          Text(
+            text = formatDiagnosticsTimestamp(audiusDiagnostics.lastUpdatedAtMs),
+            fontFamily = FontFamily.SansSerif,
+            fontSize = 10.sp,
+            color = InkSectionLabel,
+            maxLines = 1,
+            modifier = Modifier.testTag("diagnostics_audius_timestamp"),
+          )
+        }
+      }
+
+      Text(
+        text = "Host: ${audiusDiagnostics.activeHost ?: "Sin host activo"}",
+        fontFamily = FontFamily.SansSerif,
+        fontSize = 11.sp,
+        color = InkSecondary,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.testTag("diagnostics_audius_host"),
+      )
+
+      if (!audiusDiagnostics.lastErrorMessage.isNullOrBlank()) {
+        Text(
+          text = audiusDiagnostics.lastErrorMessage,
+          fontFamily = FontFamily.SansSerif,
+          fontSize = 10.5.sp,
+          lineHeight = 14.sp,
+          color = MonolithError,
+          maxLines = 2,
+          overflow = TextOverflow.Ellipsis,
+          modifier = Modifier.testTag("diagnostics_audius_error"),
+        )
+      } else if (audiusDiagnostics.lastUpdatedAtMs > 0L) {
+        Text(
+          text = "Sin errores recientes",
+          fontFamily = FontFamily.SansSerif,
+          fontSize = 10.5.sp,
+          color = InkMuted,
+          maxLines = 1,
+        )
+      }
+    }
+
+    HorizontalDivider(thickness = 0.5.dp, color = MonolithDivider)
+
+    // Bloque 2 — Gemini
+    val geminiHealthy =
+      geminiDiagnostics.lastHttpCode in 200..299 && geminiDiagnostics.lastErrorMessage == null
+    val geminiHasError =
+      !geminiDiagnostics.lastErrorMessage.isNullOrBlank() ||
+        (geminiDiagnostics.lastHttpCode != null && geminiDiagnostics.lastHttpCode !in 200..299)
+    val geminiDotColor =
+      when {
+        geminiHasError -> MonolithError
+        geminiHealthy -> RoseQuartz
+        else -> TitaniumMuted
+      }
+
+    Column(
+      modifier = Modifier.fillMaxWidth().testTag("diagnostics_gemini_section"),
+      verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+      ) {
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(7.dp),
+        ) {
+          Box(
+            modifier = Modifier.size(6.dp).clip(CircleShape).background(geminiDotColor)
+          )
+          Text(
+            text = "Gemini",
+            fontFamily = FontFamily.SansSerif,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 12.5.sp,
+            color = InkPrimary,
+            maxLines = 1,
+          )
+          if (geminiDiagnostics.usedFallback && geminiHealthy) {
+            Box(
+              modifier =
+                Modifier.clip(RoundedCornerShape(50))
+                  .background(MonolithSurface)
+                  .border(0.5.dp, MonolithHairline, RoundedCornerShape(50))
+                  .padding(horizontal = 6.dp, vertical = 1.dp)
+                  .testTag("diagnostics_gemini_fallback_badge"),
+            ) {
+              Text(
+                text = "Respaldo",
+                fontFamily = FontFamily.SansSerif,
+                fontWeight = FontWeight.Medium,
+                fontSize = 9.5.sp,
+                color = TitaniumAccent,
+                maxLines = 1,
+              )
+            }
+          }
+        }
+
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+          DiagnosticsStatusPill(
+            text = geminiDiagnostics.lastHttpCode?.let { "HTTP $it" } ?: "En espera",
+            isHealthy = geminiHealthy,
+            isError = geminiHasError,
+            tag = "diagnostics_gemini_http",
+          )
+          Text(
+            text = formatDiagnosticsTimestamp(geminiDiagnostics.lastUpdatedAtMs),
+            fontFamily = FontFamily.SansSerif,
+            fontSize = 10.sp,
+            color = InkSectionLabel,
+            maxLines = 1,
+            modifier = Modifier.testTag("diagnostics_gemini_timestamp"),
+          )
+        }
+      }
+
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+      ) {
+        Text(
+          text = "Modelo: ${geminiDiagnostics.activeModel ?: "Sin modelo activo"}",
+          fontFamily = FontFamily.SansSerif,
+          fontSize = 11.sp,
+          color = InkSecondary,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+          modifier = Modifier.weight(1f).padding(end = 8.dp).testTag("diagnostics_gemini_model"),
+        )
+        Text(
+          text = geminiDiagnostics.lastLatencyMs?.let { "${it} ms" } ?: "— ms",
+          fontFamily = FontFamily.SansSerif,
+          fontWeight = FontWeight.Medium,
+          fontSize = 11.sp,
+          color = TitaniumAccent,
+          maxLines = 1,
+          modifier = Modifier.testTag("diagnostics_gemini_latency"),
+        )
+      }
+
+      if (!geminiDiagnostics.lastErrorMessage.isNullOrBlank()) {
+        Text(
+          text = geminiDiagnostics.lastErrorMessage,
+          fontFamily = FontFamily.SansSerif,
+          fontSize = 10.5.sp,
+          lineHeight = 14.sp,
+          color = MonolithError,
+          maxLines = 2,
+          overflow = TextOverflow.Ellipsis,
+          modifier = Modifier.testTag("diagnostics_gemini_error"),
+        )
+      } else if (geminiDiagnostics.lastUpdatedAtMs > 0L) {
+        Text(
+          text = "Sin errores recientes",
+          fontFamily = FontFamily.SansSerif,
+          fontSize = 10.5.sp,
+          color = InkMuted,
+          maxLines = 1,
+        )
+      }
+    }
+  }
+}
+
+@Composable
+private fun DiagnosticsStatusPill(
+  text: String,
+  isHealthy: Boolean,
+  isError: Boolean,
+  tag: String,
+) {
+  val textColor =
+    when {
+      isError -> MonolithError
+      isHealthy -> RoseQuartz
+      else -> InkSectionLabel
+    }
+  val borderColor =
+    when {
+      isError -> MonolithError.copy(alpha = 0.35f)
+      isHealthy -> RoseQuartz.copy(alpha = 0.25f)
+      else -> MonolithHairline
+    }
+  Box(
+    modifier =
+      Modifier.clip(RoundedCornerShape(50))
+        .background(MonolithSurface)
+        .border(0.5.dp, borderColor, RoundedCornerShape(50))
+        .padding(horizontal = 7.dp, vertical = 1.5.dp)
+        .testTag(tag),
+    contentAlignment = Alignment.Center,
+  ) {
+    Text(
+      text = text,
+      fontFamily = FontFamily.SansSerif,
+      fontWeight = FontWeight.Medium,
+      fontSize = 9.5.sp,
+      color = textColor,
+      maxLines = 1,
+    )
+  }
+}
+
+internal fun formatDiagnosticsTimestamp(timestampMs: Long): String {
+  if (timestampMs <= 0L) return "Sin registro"
+  return SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date(timestampMs))
+}
+

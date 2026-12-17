@@ -32,6 +32,7 @@ import kotlin.math.abs
 import kotlin.math.sin
 import kotlin.math.sqrt
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -378,42 +379,50 @@ class ExampleUnitTest {
       )
 
     val body = GeminiAgentProtocol.buildRequestBody("Refuerza graves para techno", ctx)
-    assertTrue(body.contains("\"thinkingLevel\":\"LOW\""))
+    assertTrue(body.contains("\"model\":\"gemini-4-hydrogen\""))
+    assertTrue(body.contains("\"thinking_level\":\"low\""))
+    assertTrue(body.contains("\"system_instruction\""))
+    assertTrue(body.contains("\"type\":\"function\""))
     assertTrue(body.contains("\"set_equalizer_10_bands\""))
     assertTrue(body.contains("\"search_and_play_audius\""))
     assertTrue(body.contains("\"build_hybrid_session\""))
+    assertFalse("Deprecated temperature must not be sent", body.contains("\"temperature\""))
+    assertFalse("Deprecated top_p must not be sent", body.contains("\"top_p\""))
+    assertFalse("Deprecated top_k must not be sent", body.contains("\"top_k\""))
 
     val mockResponse =
       """
       {
-        "candidates": [
+        "id": "v1_test_1",
+        "status": "requires_action",
+        "model": "gemini-4-hydrogen",
+        "steps": [
+          { "type": "thought", "signature": "sig_hidden" },
           {
-            "content": {
-              "parts": [
-                { "thought": true, "text": "internal reasoning ignored" },
-                { "text": "Calibré las 10 bandas para Techno y activé Epicenter." },
-                {
-                  "functionCall": {
-                    "name": "set_equalizer_10_bands",
-                    "args": {
-                      "gains": [20.0, 6.5, 3.0, 0.0, -1.5, 0.5, 2.0, 4.0, 5.5, -25.0],
-                      "presetName": "Techno Profundo",
-                      "enableBassBoost": true,
-                      "enableThx360": true
-                    }
-                  }
-                },
-                {
-                  "functionCall": {
-                    "name": "build_hybrid_session",
-                    "args": {
-                      "moodDescription": "Noche Techno",
-                      "localTrackIds": ["local_1"],
-                      "audiusSearchQuery": "melodic techno"
-                    }
-                  }
-                }
-              ]
+            "type": "model_output",
+            "content": [
+              { "type": "text", "text": "Calibré las 10 bandas para Techno y activé Epicenter." }
+            ]
+          },
+          {
+            "type": "function_call",
+            "id": "call_1",
+            "name": "set_equalizer_10_bands",
+            "arguments": {
+              "gains": [20.0, 6.5, 3.0, 0.0, -1.5, 0.5, 2.0, 4.0, 5.5, -25.0],
+              "presetName": "Techno Profundo",
+              "enableBassBoost": true,
+              "enableThx360": true
+            }
+          },
+          {
+            "type": "function_call",
+            "id": "call_2",
+            "name": "build_hybrid_session",
+            "arguments": {
+              "moodDescription": "Noche Techno",
+              "localTrackIds": ["local_1"],
+              "audiusSearchQuery": "melodic techno"
             }
           }
         ]
@@ -591,24 +600,26 @@ class ExampleUnitTest {
     val mockResponse =
       """
       {
-        "candidates": [
+        "id": "v1_test_2",
+        "status": "requires_action",
+        "model": "gemini-4-hydrogen",
+        "steps": [
           {
-            "content": {
-              "parts": [
-                { "text": "Reduje el Pre-Amp a -4.5 dB y limpié subgraves para tus Sony WH-1000XM5." },
-                {
-                  "functionCall": {
-                    "name": "set_equalizer_10_bands",
-                    "args": {
-                      "gains": [-2.0, -1.0, 0.0, 0.5, 0.0, 1.0, 1.5, 2.0, 1.0, 0.5],
-                      "presetName": "XM5 Anti-Saturación",
-                      "enableBassBoost": false,
-                      "enableThx360": true,
-                      "preAmpDb": -4.5
-                    }
-                  }
-                }
-              ]
+            "type": "model_output",
+            "content": [
+              { "type": "text", "text": "Reduje el Pre-Amp a -4.5 dB y limpié subgraves para tus Sony WH-1000XM5." }
+            ]
+          },
+          {
+            "type": "function_call",
+            "id": "call_preamp",
+            "name": "set_equalizer_10_bands",
+            "arguments": {
+              "gains": [-2.0, -1.0, 0.0, 0.5, 0.0, 1.0, 1.5, 2.0, 1.0, 0.5],
+              "presetName": "XM5 Anti-Saturación",
+              "enableBassBoost": false,
+              "enableThx360": true,
+              "preAmpDb": -4.5
             }
           }
         ]

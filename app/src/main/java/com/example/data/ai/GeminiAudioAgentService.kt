@@ -1,14 +1,7 @@
 package com.example.data.ai
 
-import java.io.IOException
-import java.net.SocketTimeoutException
-import java.net.UnknownHostException
 import java.util.Locale
-import java.util.concurrent.TimeUnit
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.Json
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -18,16 +11,11 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.floatOrNull
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
-import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
-import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
 
 data class LocalTrackHint(
   val id: String,
@@ -78,152 +66,94 @@ sealed interface GeminiToolCall {
 data class GeminiAgentResponse(
   val textReply: String?,
   val toolCalls: List<GeminiToolCall>,
+  val modelUsed: String = GeminiModels.HYDROGEN,
+  val latencyMs: Long = 0L,
+  val usedFallback: Boolean = false,
 )
 
 class GeminiAgentException(
   override val message: String,
   val suggestsSettings: Boolean = false,
+  val httpCode: Int? = null,
   cause: Throwable? = null,
 ) : Exception(message, cause)
 
 /**
- * Cliente HTTP de baja latencia para Google Generative Language API (v1beta) usando
- * el modelo `gemini-4-hydrogen` con `thinkingConfig.thinkingLevel = "LOW"` y
- * Function Calling directo hacia el motor DSP de 10 bandas y Audius.
+ * Servicio acústico de Viernes AI respaldado por [GeminiInteractionsClient] (Interactions API).
+ *
+ * - Usa por defecto [GeminiExecutionPolicy.FastWithFallback] (`gemini-4-hydrogen` con timeout corto
+ *   y fallback automático inmediato a `gemini-3.5-flash-lite` ante HTTP 503 o timeout).
+ * - Mantiene soporte explícito para tareas largas con `gemini-4-hydrogen` o `gemini-4-neon` vía
+ *   [sendLongTaskCommand] o pasando [GeminiExecutionPolicy.LongTask] a [sendCommand].
+ * - Expone [diagnostics] como [StateFlow] de solo lectura.
  */
 class GeminiAudioAgentService(
-  private val okHttpClient: OkHttpClient = createDefaultClient(),
+  private val interactionsClient: GeminiInteractionsClient = GeminiInteractionsClient(),
 ) {
 
+  constructor(okHttpClient: OkHttpClient) : this(
+    interactionsClient = GeminiInteractionsClient(okHttpClient = okHttpClient)
+  )
+
+  val diagnostics: StateFlow<GeminiDiagnostics> = interactionsClient.diagnostics
+
+  val isProxyBackend: Boolean
+    get() = interactionsClient.isProxyBackend
+
   suspend fun sendCommand(
-    apiKey: String,
+    apiKey: String?,
     userPrompt: String,
     context: GeminiAudioAgentContext,
-  ): Result<GeminiAgentResponse> =
-    withContext(Dispatchers.IO) {
-      val cleanKey = apiKey.trim()
-      if (cleanKey.isEmpty()) {
-        return@withContext Result.failure(
-          GeminiAgentException(
-            message = "No hay una clave de Gemini configurada. Configúrala en Ajustes.",
-            suggestsSettings = true,
-          )
-        )
-      }
-
-      val cleanPrompt = userPrompt.trim().take(500)
-      if (cleanPrompt.isEmpty()) {
-        return@withContext Result.failure(
-          GeminiAgentException("Escribe o dicta una instrucción para Viernes AI.")
-        )
-      }
-
-      try {
-        val payload = GeminiAgentProtocol.buildRequestBody(cleanPrompt, context)
-        val request =
-          Request.Builder()
-            .url(ENDPOINT_URL)
-            .header("x-goog-api-key", cleanKey)
-            .header("Accept", "application/json")
-            .post(payload.toRequestBody(JSON_MEDIA_TYPE))
-            .build()
-
-        okHttpClient.newCall(request).execute().use { response ->
-          val bodyString = response.body?.string().orEmpty()
-          if (!response.isSuccessful) {
-            return@withContext Result.failure(mapHttpError(response.code, bodyString))
-          }
-          val parsed = GeminiAgentProtocol.parseResponseBody(bodyString)
-          Result.success(parsed)
-        }
-      } catch (ce: CancellationException) {
-        throw ce
-      } catch (t: Throwable) {
-        Result.failure(mapNetworkError(t))
-      }
+    policy: GeminiExecutionPolicy = GeminiExecutionPolicy.FastWithFallback(),
+  ): Result<GeminiAgentResponse> {
+    val cleanPrompt = userPrompt.trim().take(500)
+    if (cleanPrompt.isEmpty()) {
+      return Result.failure(
+        GeminiAgentException("Escribe o dicta una instrucción para Viernes AI.")
+      )
     }
 
-  private fun mapHttpError(code: Int, rawBody: String): GeminiAgentException {
-    return when (code) {
-      400 -> {
-        val lower = rawBody.lowercase(Locale.ROOT)
-        val keyRelated = lower.contains("api_key_invalid") || lower.contains("api key")
-        GeminiAgentException(
-          message =
-            if (keyRelated) {
-              "La clave de Gemini no es válida. Revísala o actualízala en Ajustes."
-            } else {
-              "No se pudo interpretar la solicitud con Gemini (HTTP 400). Intenta redactarla de otra forma."
-            },
-          suggestsSettings = keyRelated,
-        )
-      }
-      401, 403 ->
-        GeminiAgentException(
-          message = "Tu clave de Gemini fue rechazada o no tiene permisos (HTTP $code). Revísala en Ajustes.",
-          suggestsSettings = true,
-        )
-      404 ->
-        GeminiAgentException(
-          message = "El modelo gemini-4-hydrogen no está disponible para esta clave (HTTP 404).",
-          suggestsSettings = true,
-        )
-      429 ->
-        GeminiAgentException(
-          message = "Se alcanzó el límite temporal de cuota de tu clave Gemini (HTTP 429). Intenta de nuevo en unos segundos.",
-          suggestsSettings = false,
-        )
-      in 500..599 ->
-        GeminiAgentException(
-          message = "El servicio de Gemini está saturado en este momento (HTTP $code). Intenta en unos segundos.",
-          suggestsSettings = false,
-        )
-      else ->
-        GeminiAgentException(
-          message = "Error de conexión con Gemini (HTTP $code). Intenta nuevamente.",
-          suggestsSettings = false,
-        )
-    }
+    val request = GeminiAgentProtocol.buildInteractionRequest(cleanPrompt, context)
+    return interactionsClient
+      .createInteraction(apiKey = apiKey, request = request, policy = policy)
+      .map { interaction -> GeminiAgentProtocol.mapInteractionResult(interaction) }
   }
 
-  private fun mapNetworkError(error: Throwable): GeminiAgentException =
-    when (error) {
-      is GeminiAgentException -> error
-      is UnknownHostException ->
-        GeminiAgentException("Sin conexión a internet para contactar a Viernes AI.")
-      is SocketTimeoutException ->
-        GeminiAgentException("Viernes AI tardó demasiado en responder. Intenta nuevamente.")
-      is IOException ->
-        GeminiAgentException("Error de red al comunicarse con Gemini. Verifica tu conexión.")
-      else ->
-        GeminiAgentException("No se pudo procesar tu solicitud con Viernes AI en este momento.")
-    }
+  suspend fun sendLongTaskCommand(
+    apiKey: String?,
+    userPrompt: String,
+    context: GeminiAudioAgentContext,
+    model: GeminiLongTaskModel = GeminiLongTaskModel.NEON,
+    thinkingLevel: String = GeminiInteractionsClient.THINKING_LEVEL_HIGH,
+    timeoutMs: Long = GeminiInteractionsClient.DEFAULT_LONG_TASK_TIMEOUT_MS,
+    background: Boolean = false,
+  ): Result<GeminiAgentResponse> =
+    sendCommand(
+      apiKey = apiKey,
+      userPrompt = userPrompt,
+      context = context,
+      policy =
+        GeminiExecutionPolicy.LongTask(
+          model = model,
+          timeoutMs = timeoutMs,
+          thinkingLevel = thinkingLevel,
+          background = background,
+        ),
+    )
 
   companion object {
-    const val MODEL_ID = "gemini-4-hydrogen"
-    const val THINKING_LEVEL = "LOW"
-    const val ENDPOINT_URL =
-      "https://generativelanguage.googleapis.com/v1beta/models/$MODEL_ID:generateContent"
-
-    private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
-
-    private fun createDefaultClient(): OkHttpClient =
-      OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(30, TimeUnit.SECONDS)
-        .writeTimeout(20, TimeUnit.SECONDS)
-        .retryOnConnectionFailure(true)
-        .build()
+    const val MODEL_ID = GeminiModels.HYDROGEN
+    const val FALLBACK_MODEL_ID = GeminiModels.FLASH_LITE
+    const val LONG_TASK_MODEL_ID = GeminiModels.NEON
+    const val THINKING_LEVEL = GeminiInteractionsClient.THINKING_LEVEL_LOW
   }
 }
 
 /**
- * Serialización y validación pura del protocolo REST v1beta de Gemini 4 Hydrogen
+ * Serialización y validación pura del protocolo Interactions API de Viernes AI
  * (sin dependencias de `org.json` para máxima portabilidad y pruebas unitarias JVM).
  */
 object GeminiAgentProtocol {
-
-  private val json = Json { ignoreUnknownKeys = true }
 
   const val TOOL_SET_EQ = "set_equalizer_10_bands"
   const val TOOL_SEARCH_AUDIUS = "search_and_play_audius"
@@ -247,10 +177,10 @@ object GeminiAgentProtocol {
       "Siempre que el usuario pida calibrar sonido para su dispositivo, evitar saturación, buscar música en streaming o armar una mezcla, " +
       "invoca la herramienta correspondiente (puedes invocar más de una si la petición combina EQ y música)."
 
-  fun buildRequestBody(
+  fun buildInteractionRequest(
     userPrompt: String,
     context: GeminiAudioAgentContext,
-  ): String {
+  ): GeminiInteractionRequest {
     val contextBlock = buildContextSummary(context)
     val fullPrompt =
       buildString {
@@ -261,85 +191,56 @@ object GeminiAgentProtocol {
         append(userPrompt.trim())
       }
 
-    val payload =
-      buildJsonObject {
-        putJsonObject("systemInstruction") {
-          putJsonArray("parts") { add(buildJsonObject { put("text", SYSTEM_INSTRUCTION) }) }
-        }
-        putJsonArray("contents") {
-          add(
-            buildJsonObject {
-              put("role", "user")
-              putJsonArray("parts") { add(buildJsonObject { put("text", fullPrompt) }) }
-            }
-          )
-        }
-        putJsonArray("tools") {
-          add(
-            buildJsonObject {
-              putJsonArray("functionDeclarations") {
-                add(buildSetEqDeclaration())
-                add(buildSearchAudiusDeclaration())
-                add(buildHybridSessionDeclaration())
-              }
-            }
-          )
-        }
-        putJsonObject("generationConfig") {
-          put("temperature", 0.4)
-          putJsonObject("thinkingConfig") {
-            put("thinkingLevel", GeminiAudioAgentService.THINKING_LEVEL)
-          }
-        }
-      }
-    return payload.toString()
+    return GeminiInteractionRequest(
+      input = fullPrompt,
+      systemInstruction = SYSTEM_INSTRUCTION,
+      tools =
+        listOf(
+          buildSetEqDeclaration(),
+          buildSearchAudiusDeclaration(),
+          buildHybridSessionDeclaration(),
+        ),
+      store = false,
+    )
   }
 
-  fun parseResponseBody(rawJson: String): GeminiAgentResponse {
-    if (rawJson.isBlank()) {
-      throw GeminiAgentException("La respuesta de Gemini llegó vacía. Intenta nuevamente.")
-    }
+  fun buildRequestBody(
+    userPrompt: String,
+    context: GeminiAudioAgentContext,
+    model: String = GeminiModels.HYDROGEN,
+    thinkingLevel: String = GeminiInteractionsClient.THINKING_LEVEL_LOW,
+  ): String =
+    GeminiInteractionsClient.buildInteractionPayload(
+      model = model,
+      request = buildInteractionRequest(userPrompt, context),
+      thinkingLevel = thinkingLevel,
+    )
 
-    val root =
-      try {
-        json.parseToJsonElement(rawJson).jsonObject
-      } catch (e: Exception) {
-        throw GeminiAgentException("No se pudo leer la respuesta de Gemini.", cause = e)
-      }
-
-    val candidates = root["candidates"] as? JsonArray
-    val firstCandidate = candidates?.firstOrNull() as? JsonObject
-    val content = firstCandidate?.get("content") as? JsonObject
-    val parts = content?.get("parts") as? JsonArray ?: JsonArray(emptyList())
-
-    val textChunks = mutableListOf<String>()
-    val toolCalls = mutableListOf<GeminiToolCall>()
-
-    for (partElement in parts) {
-      val partObj = partElement as? JsonObject ?: continue
-      val isThought = partObj["thought"]?.jsonPrimitive?.booleanOrNull == true
-      if (isThought) continue
-
-      val text = partObj["text"]?.jsonPrimitive?.contentOrNull?.trim()
-      if (!text.isNullOrEmpty()) {
-        textChunks.add(text)
-      }
-
-      val fnCall = partObj["functionCall"] as? JsonObject
-      if (fnCall != null) {
-        parseFunctionCall(fnCall)?.let { toolCalls.add(it) }
-      }
-    }
-
-    val joinedText = textChunks.joinToString("\n").trim().takeIf { it.isNotEmpty() }
-    return GeminiAgentResponse(textReply = joinedText, toolCalls = toolCalls)
+  fun mapInteractionResult(interaction: GeminiInteractionResult): GeminiAgentResponse {
+    val mappedCalls = interaction.functionCalls.mapNotNull { parseFunctionCall(it.name, it.arguments) }
+    return GeminiAgentResponse(
+      textReply = interaction.outputText,
+      toolCalls = mappedCalls,
+      modelUsed = interaction.modelUsed,
+      latencyMs = interaction.latencyMs,
+      usedFallback = interaction.usedFallback,
+    )
   }
 
-  private fun parseFunctionCall(fnCall: JsonObject): GeminiToolCall? {
-    val name = fnCall["name"]?.jsonPrimitive?.contentOrNull?.trim() ?: return null
-    val args = fnCall["args"] as? JsonObject ?: JsonObject(emptyMap())
+  fun parseResponseBody(
+    rawJson: String,
+    requestedModel: String = GeminiModels.HYDROGEN,
+  ): GeminiAgentResponse {
+    val interaction =
+      GeminiInteractionsClient.parseInteractionResponse(
+        rawJson = rawJson,
+        requestedModel = requestedModel,
+      )
+    return mapInteractionResult(interaction)
+  }
 
-    return when (name) {
+  private fun parseFunctionCall(name: String, args: JsonObject): GeminiToolCall? {
+    return when (name.trim()) {
       TOOL_SET_EQ -> {
         val rawGains =
           (args["gains"] as? JsonArray)
@@ -455,36 +356,37 @@ object GeminiAgentProtocol {
 
   private fun buildSetEqDeclaration(): JsonObject =
     buildJsonObject {
+      put("type", "function")
       put("name", TOOL_SET_EQ)
       put(
         "description",
         "Calibra el ecualizador paramétrico de 10 bandas de ProAudioDspEngine (31Hz, 62Hz, 125Hz, 250Hz, 500Hz, 1kHz, 2kHz, 4kHz, 8kHz, 16kHz), ajusta Sub-Bass/Epicenter, THX 360 y opcionalmente Pre-Amp, guardando el preset.",
       )
       putJsonObject("parameters") {
-        put("type", "OBJECT")
+        put("type", "object")
         putJsonObject("properties") {
           putJsonObject("gains") {
-            put("type", "ARRAY")
+            put("type", "array")
             put(
               "description",
               "Exactamente 10 valores numéricos en decibelios (-12.0 a +12.0) ordenados para 31Hz, 62Hz, 125Hz, 250Hz, 500Hz, 1kHz, 2kHz, 4kHz, 8kHz y 16kHz.",
             )
-            putJsonObject("items") { put("type", "NUMBER") }
+            putJsonObject("items") { put("type", "number") }
           }
           putJsonObject("presetName") {
-            put("type", "STRING")
+            put("type", "string")
             put("description", "Nombre breve y elegante en español para el preset aplicado.")
           }
           putJsonObject("enableBassBoost") {
-            put("type", "BOOLEAN")
+            put("type", "boolean")
             put("description", "Activa o desactiva el refuerzo Sub-Bass/Epicenter.")
           }
           putJsonObject("enableThx360") {
-            put("type", "BOOLEAN")
+            put("type", "boolean")
             put("description", "Activa o desactiva la espacialización envolvente THX 360.")
           }
           putJsonObject("preAmpDb") {
-            put("type", "NUMBER")
+            put("type", "number")
             put(
               "description",
               "Ganancia opcional de Pre-Amp en dB (-12.0 a +6.0). Redúcela (ej. -3.0 a -6.0 dB) para evitar saturación en bocina o cuando el limitador esté activo.",
@@ -502,20 +404,21 @@ object GeminiAgentProtocol {
 
   private fun buildSearchAudiusDeclaration(): JsonObject =
     buildJsonObject {
+      put("type", "function")
       put("name", TOOL_SEARCH_AUDIUS)
       put(
         "description",
         "Busca pistas gratuitas en la API de Audius por género, artista o ambiente, las carga en la pestaña Streaming y opcionalmente reproduce la primera pista.",
       )
       putJsonObject("parameters") {
-        put("type", "OBJECT")
+        put("type", "object")
         putJsonObject("properties") {
           putJsonObject("query") {
-            put("type", "STRING")
+            put("type", "string")
             put("description", "Término de búsqueda musical limpio y efectivo para Audius.")
           }
           putJsonObject("autoPlayFirst") {
-            put("type", "BOOLEAN")
+            put("type", "boolean")
             put("description", "Si es true, inicia la reproducción inmediata de la primera pista encontrada.")
           }
         }
@@ -528,25 +431,26 @@ object GeminiAgentProtocol {
 
   private fun buildHybridSessionDeclaration(): JsonObject =
     buildJsonObject {
+      put("type", "function")
       put("name", TOOL_BUILD_HYBRID)
       put(
         "description",
         "Crea una cola dinámica continua combinando pistas seleccionadas de la biblioteca local con pistas frescas de Audius según el ambiente solicitado.",
       )
       putJsonObject("parameters") {
-        put("type", "OBJECT")
+        put("type", "object")
         putJsonObject("properties") {
           putJsonObject("moodDescription") {
-            put("type", "STRING")
+            put("type", "string")
             put("description", "Título corto en español del ambiente o sesión creada.")
           }
           putJsonObject("localTrackIds") {
-            put("type", "ARRAY")
+            put("type", "array")
             put("description", "Lista de IDs exactos del catálogo local provisto en el contexto.")
-            putJsonObject("items") { put("type", "STRING") }
+            putJsonObject("items") { put("type", "string") }
           }
           putJsonObject("audiusSearchQuery") {
-            put("type", "STRING")
+            put("type", "string")
             put("description", "Consulta para obtener pistas complementarias en Audius.")
           }
         }

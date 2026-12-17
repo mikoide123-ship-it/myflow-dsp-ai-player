@@ -128,6 +128,8 @@ fun ProMusicApp(viewModel: ProMusicViewModel = viewModel()) {
   val context = LocalContext.current
   val uiState by viewModel.uiState.collectAsStateWithLifecycle()
   val dspTelemetry by viewModel.dspTelemetry.collectAsStateWithLifecycle()
+  val audiusDiagnostics by viewModel.audiusDiagnostics.collectAsStateWithLifecycle()
+  val geminiDiagnostics by viewModel.geminiDiagnostics.collectAsStateWithLifecycle()
   val navController = rememberNavController()
   val snackbarHostState = remember { SnackbarHostState() }
   var showSettingsAboutSheet by remember { mutableStateOf(false) }
@@ -469,6 +471,8 @@ fun ProMusicApp(viewModel: ProMusicViewModel = viewModel()) {
               crossfadeSeconds = uiState.dspSettings.crossfadeSeconds,
               sleepTimerRemainingSec = uiState.playback.sleepTimerRemainingSec,
               geminiKeyStatus = uiState.geminiKeyStatus,
+              audiusDiagnostics = audiusDiagnostics,
+              geminiDiagnostics = geminiDiagnostics,
               onSetCrossfadeSeconds = viewModel::setCrossfadeSeconds,
               onSetSleepTimerMinutes = viewModel::setSleepTimerMinutes,
               onSaveGeminiApiKey = viewModel::saveUserGeminiApiKey,
