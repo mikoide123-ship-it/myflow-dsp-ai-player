@@ -19,6 +19,7 @@ import com.example.data.audio.MusicRepository
 import com.example.data.audio.ViernesDjEngine
 import com.example.data.local.ProMusicDatabase
 import com.example.data.local.SettingsDataStore
+import com.example.data.streaming.AudiusDiagnostics
 import com.example.data.streaming.AudiusRepository
 import com.example.model.AudioOutputDeviceInfo
 import com.example.model.DspSettings
@@ -40,7 +41,6 @@ import com.example.model.VisualizerMode
 import com.example.model.WinampSkin
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -91,13 +91,14 @@ class ProMusicViewModel(application: Application) : AndroidViewModel(application
   val dspTelemetry: StateFlow<DspTelemetryState> = dspController.telemetry
   val activeAudioSessionId: StateFlow<Int> = dspController.audioSessionId
   val dspSessionBinding: StateFlow<AudioSessionBindingState> = dspController.sessionBindingState
+  val audiusDiagnostics: StateFlow<AudiusDiagnostics> = audiusRepository.diagnostics
 
   private val playbackController =
     PlaybackController(application) { startedTrackId ->
       viewModelScope.launch { repository.recordPlayback(startedTrackId) }
     }
 
-  private val searchQuery = MutableStateFlow("")
+  private val localSearchQuery = MutableStateFlow("")
   private val librarySourceMode = MutableStateFlow(LibrarySourceMode.LOCAL)
   private val selectedTab = MutableStateFlow(LibraryTab.SONGS)
   private val selectedPlaylistId = MutableStateFlow<Long?>(null)
@@ -106,10 +107,10 @@ class ProMusicViewModel(application: Application) : AndroidViewModel(application
   private val selectedViernesMood = MutableStateFlow(ViernesMood.WORKOUT)
   private val statusMessage = MutableStateFlow<String?>(null)
   private val playbackSourceLabel = MutableStateFlow("Biblioteca")
-  private val streamingState = MutableStateFlow(StreamingUiState())
+  private val offlineModeState = MutableStateFlow(false)
+  private val directStreamingStore = DirectAudiusStreamingStore(audiusRepository, viewModelScope)
   private val streamingTrackCache = MutableStateFlow<Map<String, Track>>(emptyMap())
   private val viernesAiState = MutableStateFlow(ViernesAiUiState())
-  private var streamingFetchJob: Job? = null
   private var viernesAiJob: Job? = null
   @Volatile private var isRestoringDeviceProfile: Boolean = false
   private var lastObservedDeviceKey: String? = null
@@ -117,16 +118,17 @@ class ProMusicViewModel(application: Application) : AndroidViewModel(application
   private val streamingBundleFlow =
     combine(
       librarySourceMode,
-      streamingState,
+      directStreamingStore.streamingState,
+      directStreamingStore.searchQuery,
       streamingTrackCache,
       repository.favoriteTrackIds,
-    ) { mode, streamUi, cache, favIds ->
+    ) { mode, streamUi, streamQuery, cache, favIds ->
       val hydratedStreaming =
         streamUi.copy(
           tracks = streamUi.tracks.map { it.copy(isFavorite = it.id in favIds) }
         )
       val hydratedCache = cache.mapValues { (_, t) -> t.copy(isFavorite = t.id in favIds) }
-      StreamingBundle(mode, hydratedStreaming, hydratedCache)
+      StreamingBundle(mode, hydratedStreaming, streamQuery, hydratedCache)
     }
 
   private val viernesAiBundleFlow =
@@ -147,6 +149,7 @@ class ProMusicViewModel(application: Application) : AndroidViewModel(application
   private data class StreamingBundle(
     val sourceMode: LibrarySourceMode,
     val streamingUi: StreamingUiState,
+    val streamingSearchQuery: String,
     val cachedTracks: Map<String, Track>,
   )
 
@@ -165,7 +168,7 @@ class ProMusicViewModel(application: Application) : AndroidViewModel(application
         repository.allEqPresets,
         settingsStore.dspSettings,
         playbackController.snapshot,
-        searchQuery,
+        localSearchQuery,
         selectedTab,
         selectedPlaylistId,
         hasAudioPermission,
@@ -188,7 +191,7 @@ class ProMusicViewModel(application: Application) : AndroidViewModel(application
         val eqPresets = values[3] as List<EqPreset>
         val dsp = values[4] as DspSettings
         val snap = values[5] as com.example.audio.ControllerSnapshot
-        val query = values[6] as String
+        val localQuery = values[6] as String
         val tab = values[7] as LibraryTab
         val playlistId = values[8] as Long?
         val permGranted = values[9] as Boolean
@@ -202,6 +205,13 @@ class ProMusicViewModel(application: Application) : AndroidViewModel(application
         val streamBundle = values[16] as StreamingBundle
         val aiBundle = values[17] as ViernesAiBundle
 
+        val activeSearchQuery =
+          if (streamBundle.sourceMode == LibrarySourceMode.STREAMING) {
+            streamBundle.streamingSearchQuery
+          } else {
+            localQuery
+          }
+
         val tracksMap = buildMap<String, Track> {
           putAll(streamBundle.cachedTracks)
           streamBundle.streamingUi.tracks.forEach { put(it.id, it) }
@@ -212,11 +222,11 @@ class ProMusicViewModel(application: Application) : AndroidViewModel(application
           allTracks.filter { track ->
             val offlineAllowed = !dsp.offlineModeEnabled || track.source != TrackSource.STREAM
             val matchesQuery =
-              query.isBlank() ||
-                track.title.contains(query, ignoreCase = true) ||
-                track.artist.contains(query, ignoreCase = true) ||
-                track.album.contains(query, ignoreCase = true) ||
-                track.genre.contains(query, ignoreCase = true)
+              localQuery.isBlank() ||
+                track.title.contains(localQuery, ignoreCase = true) ||
+                track.artist.contains(localQuery, ignoreCase = true) ||
+                track.album.contains(localQuery, ignoreCase = true) ||
+                track.genre.contains(localQuery, ignoreCase = true)
             offlineAllowed && matchesQuery
           }
 
@@ -276,7 +286,7 @@ class ProMusicViewModel(application: Application) : AndroidViewModel(application
         ProMusicUiState(
           isLoading = loading,
           hasAudioPermission = permGranted,
-          searchQuery = query,
+          searchQuery = activeSearchQuery,
           librarySourceMode = streamBundle.sourceMode,
           selectedTab = tab,
           selectedPlaylistId = playlistId,
@@ -312,6 +322,8 @@ class ProMusicViewModel(application: Application) : AndroidViewModel(application
     audioOutputManager.start()
     viewModelScope.launch {
       settingsStore.dspSettings.collect { settings ->
+        offlineModeState.value = settings.offlineModeEnabled
+        directStreamingStore.onOfflineModeChanged(settings.offlineModeEnabled)
         dspController.applySettings(settings)
         playbackController.applyDspSettings(settings)
       }
@@ -362,10 +374,10 @@ class ProMusicViewModel(application: Application) : AndroidViewModel(application
 
   fun refreshLocalLibrary() {
     if (librarySourceMode.value == LibrarySourceMode.STREAMING) {
-      if (uiState.value.dspSettings.offlineModeEnabled) {
+      if (offlineModeState.value) {
         showBanner("Desactiva el modo sin conexión para actualizar Audius")
       } else {
-        loadAudiusTracks(searchQuery.value, debounceMs = 0L)
+        directStreamingStore.refresh()
       }
       return
     }
@@ -380,71 +392,33 @@ class ProMusicViewModel(application: Application) : AndroidViewModel(application
   }
 
   fun onSelectSourceMode(mode: LibrarySourceMode) {
-    if (librarySourceMode.value == mode) return
-    librarySourceMode.value = mode
-    if (mode == LibrarySourceMode.STREAMING && !uiState.value.dspSettings.offlineModeEnabled) {
-      val currentQuery = searchQuery.value.trim()
-      val st = streamingState.value
-      if (!st.hasLoadedOnce || st.activeQuery != currentQuery || st.errorMessage != null) {
-        loadAudiusTracks(currentQuery, debounceMs = 0L)
-      }
+    val isStreaming = mode == LibrarySourceMode.STREAMING
+    if (librarySourceMode.value != mode) {
+      librarySourceMode.value = mode
     }
+    directStreamingStore.onStreamingTabVisibilityChanged(isStreaming)
   }
 
   fun onSearchQueryChange(query: String) {
-    searchQuery.value = query
-    if (librarySourceMode.value == LibrarySourceMode.STREAMING &&
-      !uiState.value.dspSettings.offlineModeEnabled
-    ) {
-      loadAudiusTracks(query, debounceMs = 400L)
+    if (librarySourceMode.value == LibrarySourceMode.STREAMING) {
+      directStreamingStore.onSearchQueryChange(query)
+    } else {
+      localSearchQuery.value = query
+    }
+  }
+
+  fun onSearchSubmit() {
+    if (librarySourceMode.value == LibrarySourceMode.STREAMING && !offlineModeState.value) {
+      directStreamingStore.submitSearchNow()
     }
   }
 
   fun retryAudiusStreaming() {
-    if (uiState.value.dspSettings.offlineModeEnabled) {
+    if (offlineModeState.value) {
       setOfflineMode(false)
       return
     }
-    loadAudiusTracks(searchQuery.value, debounceMs = 0L)
-  }
-
-  private fun loadAudiusTracks(rawQuery: String, debounceMs: Long) {
-    val cleanQuery = rawQuery.trim()
-    streamingFetchJob?.cancel()
-    streamingFetchJob =
-      viewModelScope.launch {
-        if (debounceMs > 0L) {
-          delay(debounceMs)
-        }
-        streamingState.update {
-          it.copy(isLoading = true, errorMessage = null, activeQuery = cleanQuery)
-        }
-        val result =
-          if (cleanQuery.isEmpty()) audiusRepository.fetchTrending()
-          else audiusRepository.searchTracks(cleanQuery)
-
-        result
-          .onSuccess { tracks ->
-            streamingState.value =
-              StreamingUiState(
-                isLoading = false,
-                tracks = tracks,
-                errorMessage = null,
-                hasLoadedOnce = true,
-                activeQuery = cleanQuery,
-              )
-          }
-          .onFailure { err ->
-            streamingState.update { prev ->
-              prev.copy(
-                isLoading = false,
-                errorMessage = err.message ?: "No se pudo cargar el catálogo de Audius.",
-                hasLoadedOnce = true,
-                activeQuery = cleanQuery,
-              )
-            }
-          }
-      }
+    directStreamingStore.retry()
   }
 
   fun onSelectTab(tab: LibraryTab) {
@@ -824,17 +798,16 @@ class ProMusicViewModel(application: Application) : AndroidViewModel(application
   }
 
   fun setOfflineMode(enabled: Boolean) {
+    offlineModeState.value = enabled
+    directStreamingStore.onOfflineModeChanged(enabled)
     viewModelScope.launch {
       settingsStore.setOfflineMode(enabled)
       val tracksMap = buildMap<String, Track> {
         putAll(streamingTrackCache.value)
-        streamingState.value.tracks.forEach { put(it.id, it) }
+        directStreamingStore.streamingState.value.tracks.forEach { put(it.id, it) }
         uiState.value.tracks.forEach { put(it.id, it) }
       }
       playbackController.stopPlaybackIfStreamWhenOffline(tracksMap, enabled)
-      if (!enabled && librarySourceMode.value == LibrarySourceMode.STREAMING) {
-        loadAudiusTracks(searchQuery.value, debounceMs = 0L)
-      }
       showBanner(
         if (enabled) "Modo sin conexión activado" else "Modo sin conexión desactivado"
       )
@@ -1118,30 +1091,22 @@ class ProMusicViewModel(application: Application) : AndroidViewModel(application
   private suspend fun executeSearchAudiusTool(
     call: GeminiToolCall.SearchAndPlayAudius,
   ): Pair<ViernesAiActionResult.AudiusLoaded?, String?> {
-    if (uiState.value.dspSettings.offlineModeEnabled) {
+    if (offlineModeState.value) {
       return null to "El modo sin red está activo; vuelve en línea para buscar en Audius."
     }
 
     val result = audiusRepository.searchTracks(call.query)
     return result.fold(
       onSuccess = { tracks ->
-        streamingState.value =
-          StreamingUiState(
-            isLoading = false,
-            tracks = tracks,
-            errorMessage = null,
-            hasLoadedOnce = true,
-            activeQuery = call.query,
-          )
         if (tracks.isNotEmpty()) {
+          // Mantener separado el flujo directo de Biblioteca → Streaming:
+          // Viernes AI cachea y reproduce su propia búsqueda sin sobrescribir la pestaña directa.
           streamingTrackCache.update { current ->
             buildMap {
               putAll(current)
               tracks.forEach { put(it.id, it) }
             }
           }
-          librarySourceMode.value = LibrarySourceMode.STREAMING
-          searchQuery.value = call.query
           if (call.autoPlayFirst) {
             playTrackFromList(
               track = tracks.first(),
@@ -1149,7 +1114,7 @@ class ProMusicViewModel(application: Application) : AndroidViewModel(application
               sourceLabel = "Viernes AI · Audius",
             )
           }
-          showBanner("Audius: ${tracks.size} pistas para \"${call.query}\"")
+          showBanner("Viernes AI · Audius: ${tracks.size} pistas para \"${call.query}\"")
           ViernesAiActionResult.AudiusLoaded(
             query = call.query,
             trackCount = tracks.size,
@@ -1186,7 +1151,7 @@ class ProMusicViewModel(application: Application) : AndroidViewModel(application
 
     var notice: String? = null
     val audiusTracks =
-      if (state.dspSettings.offlineModeEnabled) {
+      if (offlineModeState.value) {
         notice = "Modo sin red activo: se armó la sesión solo con pistas locales."
         emptyList()
       } else {
@@ -1200,14 +1165,7 @@ class ProMusicViewModel(application: Application) : AndroidViewModel(application
       }
 
     if (audiusTracks.isNotEmpty()) {
-      streamingState.value =
-        StreamingUiState(
-          isLoading = false,
-          tracks = audiusTracks,
-          errorMessage = null,
-          hasLoadedOnce = true,
-          activeQuery = call.audiusSearchQuery,
-        )
+      // Cachear únicamente en streamingTrackCache para la cola híbrida sin alterar el flujo directo.
       streamingTrackCache.update { current ->
         buildMap {
           putAll(current)
@@ -1269,6 +1227,7 @@ class ProMusicViewModel(application: Application) : AndroidViewModel(application
   }
 
   override fun onCleared() {
+    directStreamingStore.clear()
     audioOutputManager.stop()
     playbackController.disconnect()
     super.onCleared()
