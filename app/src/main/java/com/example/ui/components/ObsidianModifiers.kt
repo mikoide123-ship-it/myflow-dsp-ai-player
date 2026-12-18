@@ -1,6 +1,7 @@
 package com.example.ui.components
 
 import android.graphics.Matrix
+import android.graphics.Paint
 import android.graphics.SweepGradient
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -20,26 +21,23 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.scale
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.geometry.center
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Shader
-import androidx.compose.ui.graphics.ShaderBrush
-import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
 import com.example.ui.theme.RoseHighlight
 import com.example.ui.theme.RoseQuartz
 
@@ -76,111 +74,125 @@ fun Modifier.obsidianPress(
 
 /**
  * Destello fino en rosa cuarzo translúcido que recorre el contorno redondeado de superficies clave.
- * Usa doble pasada (haz nítido + micro-aura suave) con `SweepGradient` centrado en `size.center`
- * para girar simétricamente sobre cualquier ancho (360dp-412dp+) sin recomposiciones a 60/120 fps.
+ * - Ciclo de vida estricto: la transición infinita solo existe en composición cuando
+ *   `enabled && !LocalStaticVisualMode.current && intensity > 0.01f && lifecycle >= STARTED`.
+ *   En modo estático, pausa o background se cancela y desmonta por completo.
+ * - Cero asignaciones por frame: `SweepGradient`, `Paint` y `Matrix` se pre-asignan en `drawWithCache`.
  */
 fun Modifier.obsidianContourShimmer(
   cornerRadius: Dp,
   strokeWidth: Dp = 1.0.dp,
   intensity: Float = 1f,
   durationMillis: Int = 6500,
+  enabled: Boolean = true,
 ): Modifier = composed {
-  val intensityState =
-    animateFloatAsState(
-      targetValue = intensity.coerceIn(0f, 1f),
-      animationSpec = tween(durationMillis = 280),
-      label = "contour_shimmer_intensity",
-    )
+  val lifecycleState by rememberLifecycleState()
+  val isStaticVisualMode = LocalStaticVisualMode.current
+  val effectiveEnabled = enabled && !isStaticVisualMode
+  val clampedTarget = if (effectiveEnabled) intensity.coerceIn(0f, 1f) else 0f
+  val shouldRunLoop =
+    effectiveEnabled && clampedTarget > 0.01f && lifecycleState.isAtLeast(Lifecycle.State.STARTED)
 
-  val infiniteTransition = rememberInfiniteTransition(label = "contour_shimmer_rotation")
+  val intensityState =
+    if (effectiveEnabled) {
+      animateFloatAsState(
+        targetValue = clampedTarget,
+        animationSpec = tween(durationMillis = 280),
+        label = "contour_shimmer_intensity",
+      )
+    } else {
+      remember { mutableFloatStateOf(0f) }
+    }
+
+  val safeDurationMs = durationMillis.coerceAtLeast(1000)
   val angleState =
-    infiniteTransition.animateFloat(
-      initialValue = 0f,
-      targetValue = 360f,
-      animationSpec =
-        infiniteRepeatable(
-          animation = tween(durationMillis = durationMillis, easing = LinearEasing),
-          repeatMode = RepeatMode.Restart,
-        ),
-      label = "contour_shimmer_angle",
-    )
+    if (shouldRunLoop) {
+      val infiniteTransition = rememberInfiniteTransition(label = "contour_shimmer_rotation")
+      infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec =
+          infiniteRepeatable(
+            animation = tween(durationMillis = safeDurationMs, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+          ),
+        label = "contour_shimmer_angle",
+      )
+    } else {
+      remember { mutableFloatStateOf(0f) }
+    }
 
   val shaderMatrix = remember { Matrix() }
 
-  this.drawWithContent {
-    drawContent()
-    val effIntensity = intensityState.value
-    if (effIntensity <= 0.01f) return@drawWithContent
-
-    val angle = angleState.value
+  this.drawWithCache {
     val strokePx = strokeWidth.toPx()
     val halfStroke = strokePx * 0.5f
     val rPx = (cornerRadius.toPx() - halfStroke).coerceAtLeast(0f)
-    val rectW = (size.width - strokePx).coerceAtLeast(0f)
-    val rectH = (size.height - strokePx).coerceAtLeast(0f)
+    val left = halfStroke
+    val top = halfStroke
+    val right = (size.width - halfStroke).coerceAtLeast(left)
+    val bottom = (size.height - halfStroke).coerceAtLeast(top)
+    val cx = size.width * 0.5f
+    val cy = size.height * 0.5f
 
-    // 72% transparente -> subida suave a RoseQuartz -> pico RoseHighlight -> desvanecido
     val stops = floatArrayOf(0.0f, 0.72f, 0.82f, 0.89f, 0.96f, 1.0f)
+    val bloomColors =
+      intArrayOf(
+        Color.Transparent.toArgb(),
+        Color.Transparent.toArgb(),
+        RoseQuartz.copy(alpha = 0.14f).toArgb(),
+        RoseQuartz.copy(alpha = 0.24f).toArgb(),
+        RoseQuartz.copy(alpha = 0.14f).toArgb(),
+        Color.Transparent.toArgb(),
+      )
+    val coreColors =
+      intArrayOf(
+        Color.Transparent.toArgb(),
+        Color.Transparent.toArgb(),
+        RoseQuartz.copy(alpha = 0.48f).toArgb(),
+        RoseHighlight.copy(alpha = 0.84f).toArgb(),
+        RoseQuartz.copy(alpha = 0.48f).toArgb(),
+        Color.Transparent.toArgb(),
+      )
 
-    // Pasada 1: Micro-aura translúcida suave alrededor del haz (2.8.dp)
-    val bloomBrush =
-      object : ShaderBrush() {
-        override fun createShader(size: Size): Shader {
-          val colors =
-            intArrayOf(
-              Color.Transparent.toArgb(),
-              Color.Transparent.toArgb(),
-              RoseQuartz.copy(alpha = 0.14f * effIntensity).toArgb(),
-              RoseQuartz.copy(alpha = 0.24f * effIntensity).toArgb(),
-              RoseQuartz.copy(alpha = 0.14f * effIntensity).toArgb(),
-              Color.Transparent.toArgb(),
-            )
-          val center = size.center
-          val shader = SweepGradient(center.x, center.y, colors, stops)
-          shaderMatrix.reset()
-          shaderMatrix.setRotate(angle, center.x, center.y)
-          shader.setLocalMatrix(shaderMatrix)
-          return shader
-        }
+    val bloomShader = SweepGradient(cx, cy, bloomColors, stops)
+    val coreShader = SweepGradient(cx, cy, coreColors, stops)
+
+    val bloomPaint =
+      Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        this.strokeWidth = (strokeWidth * 2.8f).toPx()
+        shader = bloomShader
+      }
+    val corePaint =
+      Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        this.strokeWidth = strokePx
+        shader = coreShader
       }
 
-    // Pasada 2: Filo nítido del destello recorriendo el borde redondeado
-    val coreBrush =
-      object : ShaderBrush() {
-        override fun createShader(size: Size): Shader {
-          val colors =
-            intArrayOf(
-              Color.Transparent.toArgb(),
-              Color.Transparent.toArgb(),
-              RoseQuartz.copy(alpha = 0.48f * effIntensity).toArgb(),
-              RoseHighlight.copy(alpha = 0.84f * effIntensity).toArgb(),
-              RoseQuartz.copy(alpha = 0.48f * effIntensity).toArgb(),
-              Color.Transparent.toArgb(),
-            )
-          val center = size.center
-          val shader = SweepGradient(center.x, center.y, colors, stops)
-          shaderMatrix.reset()
-          shaderMatrix.setRotate(angle, center.x, center.y)
-          shader.setLocalMatrix(shaderMatrix)
-          return shader
-        }
+    onDrawWithContent {
+      drawContent()
+      val effIntensity = intensityState.value
+      if (!effectiveEnabled || effIntensity <= 0.01f) return@onDrawWithContent
+
+      val angle = angleState.value
+      shaderMatrix.reset()
+      shaderMatrix.setRotate(angle, cx, cy)
+      bloomShader.setLocalMatrix(shaderMatrix)
+      coreShader.setLocalMatrix(shaderMatrix)
+      bloomPaint.shader = bloomShader
+      corePaint.shader = coreShader
+      val paintAlpha = (effIntensity * 255f).toInt().coerceIn(0, 255)
+      bloomPaint.alpha = paintAlpha
+      corePaint.alpha = paintAlpha
+
+      drawIntoCanvas { canvas ->
+        val nc = canvas.nativeCanvas
+        nc.drawRoundRect(left, top, right, bottom, rPx, rPx, bloomPaint)
+        nc.drawRoundRect(left, top, right, bottom, rPx, rPx, corePaint)
       }
-
-    drawRoundRect(
-      brush = bloomBrush,
-      topLeft = Offset(halfStroke, halfStroke),
-      size = Size(rectW, rectH),
-      cornerRadius = CornerRadius(rPx, rPx),
-      style = Stroke(width = (strokeWidth * 2.8f).toPx()),
-    )
-
-    drawRoundRect(
-      brush = coreBrush,
-      topLeft = Offset(halfStroke, halfStroke),
-      size = Size(rectW, rectH),
-      cornerRadius = CornerRadius(rPx, rPx),
-      style = Stroke(width = strokePx),
-    )
+    }
   }
 }
 
@@ -193,6 +205,11 @@ fun RoseQuartzLiveDot(
   haloSize: Dp = 14.dp,
   modifier: Modifier = Modifier,
 ) {
+  val haloBrush =
+    remember {
+      Brush.radialGradient(colors = listOf(RoseQuartz.copy(alpha = 0.24f), Color.Transparent))
+    }
+
   Box(
     modifier = modifier.size(haloSize),
     contentAlignment = Alignment.Center,
@@ -201,10 +218,7 @@ fun RoseQuartzLiveDot(
       modifier =
         Modifier.size(haloSize)
           .background(
-            brush =
-              Brush.radialGradient(
-                colors = listOf(RoseQuartz.copy(alpha = 0.24f), Color.Transparent)
-              ),
+            brush = haloBrush,
             shape = CircleShape,
           )
     )

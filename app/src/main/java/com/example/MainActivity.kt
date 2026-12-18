@@ -57,6 +57,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -87,9 +88,11 @@ import com.example.model.AppRoute
 import com.example.model.ViernesMood
 import com.example.ui.ProMusicViewModel
 import com.example.ui.components.AjustesYAcercaSheet
+import com.example.ui.components.LocalStaticVisualMode
 import com.example.ui.components.MiniPlayerBar
 import com.example.ui.components.ViernesAiCommandSheet
 import com.example.ui.components.ViernesAiFloatingPill
+import com.example.ui.components.WelcomeOnboardingDialog
 import com.example.ui.screens.AudioStudioScreen
 import com.example.ui.screens.LibraryScreen
 import com.example.ui.screens.NowPlayingScreen
@@ -134,6 +137,7 @@ fun ProMusicApp(viewModel: ProMusicViewModel = viewModel()) {
   val snackbarHostState = remember { SnackbarHostState() }
   var showSettingsAboutSheet by remember { mutableStateOf(false) }
   var showViernesAiSheet by remember { mutableStateOf(false) }
+  var showWelcomeOnboardingManual by remember { mutableStateOf(false) }
 
   val audioPermission =
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -240,6 +244,7 @@ fun ProMusicApp(viewModel: ProMusicViewModel = viewModel()) {
 
   val activeTrack = uiState.playback.currentTrack
 
+  CompositionLocalProvider(LocalStaticVisualMode provides uiState.staticVisualMode) {
   BoxWithConstraints(modifier = Modifier.fillMaxSize().background(MonolithBlack)) {
     val isExpandedWidth = maxWidth >= 840.dp
 
@@ -360,6 +365,11 @@ fun ProMusicApp(viewModel: ProMusicViewModel = viewModel()) {
                 onStartViernesMix = viewModel::startViernesMix,
                 onOpenStudio = { navigateToTab(AppRoute.Studio) },
                 onOpenViernes = { navigateToTab(AppRoute.Viernes) },
+                onOpenPlaylists = {
+                  viewModel.onSelectTab(com.example.model.LibraryTab.PLAYLISTS)
+                  collapsePlayer()
+                },
+                onOpenSettings = { showSettingsAboutSheet = true },
               )
             }
 
@@ -374,6 +384,7 @@ fun ProMusicApp(viewModel: ProMusicViewModel = viewModel()) {
                 onSetBassBoost = viewModel::setBassBoost,
                 onSetSpatialEnabled = viewModel::setSpatialSurround,
                 onSetSpatialStrength = viewModel::setSpatialStrength,
+                onSetSpatialMode = viewModel::setSpatialMode,
                 onSetPreAmpDb = viewModel::setPreAmpDb,
                 onSetAutoPreAmpEnabled = viewModel::setAutoPreAmpEnabled,
                 onSetCrossfadeSeconds = viewModel::setCrossfadeSeconds,
@@ -438,6 +449,7 @@ fun ProMusicApp(viewModel: ProMusicViewModel = viewModel()) {
                     durationMs = uiState.playback.durationMs,
                     onTogglePlayPause = viewModel::togglePlayPause,
                     onOpenPlayer = { navigateToTab(AppRoute.Player) },
+                    staticVisualMode = uiState.staticVisualMode,
                   )
                 }
               }
@@ -471,18 +483,46 @@ fun ProMusicApp(viewModel: ProMusicViewModel = viewModel()) {
               crossfadeSeconds = uiState.dspSettings.crossfadeSeconds,
               sleepTimerRemainingSec = uiState.playback.sleepTimerRemainingSec,
               geminiKeyStatus = uiState.geminiKeyStatus,
+              staticVisualMode = uiState.staticVisualMode,
+              invertHorizontalSwipe = uiState.invertHorizontalSwipe,
+              floatingBubbleEnabled = uiState.floatingBubbleEnabled,
               audiusDiagnostics = audiusDiagnostics,
               geminiDiagnostics = geminiDiagnostics,
+              audioOutputDevice = uiState.audioOutputDevice,
+              currentTrack = uiState.playback.currentTrack,
+              dspSettings = uiState.dspSettings,
+              dspTelemetry = dspTelemetry,
+              isPlaying = uiState.playback.isPlaying,
               onSetCrossfadeSeconds = viewModel::setCrossfadeSeconds,
               onSetSleepTimerMinutes = viewModel::setSleepTimerMinutes,
+              onSetStaticVisualMode = viewModel::setStaticVisualMode,
+              onSetInvertHorizontalSwipe = viewModel::setInvertHorizontalSwipe,
+              onSetFloatingBubbleEnabled = viewModel::setFloatingBubbleEnabled,
+              onOpenWelcomeOnboarding = {
+                showSettingsAboutSheet = false
+                showWelcomeOnboardingManual = true
+              },
               onSaveGeminiApiKey = viewModel::saveUserGeminiApiKey,
               onClearGeminiApiKey = viewModel::clearUserGeminiApiKey,
               onDismiss = { showSettingsAboutSheet = false },
             )
           }
+
+          val shouldShowWelcome =
+            showWelcomeOnboardingManual ||
+              (uiState.isOnboardingLoaded && !uiState.hasSeenWelcomeOnboarding)
+          if (shouldShowWelcome) {
+            WelcomeOnboardingDialog(
+              onComplete = {
+                showWelcomeOnboardingManual = false
+                viewModel.setHasSeenWelcomeOnboarding(true)
+              }
+            )
+          }
         }
       }
     }
+  }
   }
 }
 

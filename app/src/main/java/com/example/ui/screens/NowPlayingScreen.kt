@@ -83,7 +83,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -99,6 +98,9 @@ import com.example.ui.ProMusicUiState
 import com.example.ui.components.AddToPlaylistDialog
 import com.example.ui.components.AudioQualityBottomSheet
 import com.example.ui.components.LyricsBottomSheet
+import com.example.ui.components.MyFlowEdgeSidePanel
+import com.example.ui.components.NanoBananaAmbientLayer
+import com.example.ui.components.NanoBananaAssetSlotRegistry
 import com.example.ui.components.QueueBottomSheet
 import com.example.ui.components.ReactiveWaveVisualizer
 import com.example.ui.components.RoseQuartzLiveDot
@@ -107,10 +109,13 @@ import com.example.ui.components.SyncedLyricsView
 import com.example.ui.components.TagEditorDialog
 import com.example.ui.components.TrackArtwork
 import com.example.ui.components.ViernesQuickBottomSheet
-import com.example.ui.components.extractDominantTone
+import com.example.ui.components.VolumeGestureHudOverlay
+import com.example.ui.components.VolumeGestureHudState
 import com.example.ui.components.formatDurationMs
+import com.example.ui.components.nowPlayingStageGestures
 import com.example.ui.components.obsidianContourShimmer
 import com.example.ui.components.rememberAudioReactiveSignal
+import com.example.ui.components.resolveMonolithCoverStyle
 import com.example.ui.theme.InkDockIcon
 import com.example.ui.theme.InkNavInactive
 import com.example.ui.theme.InkPrimary
@@ -153,10 +158,15 @@ fun NowPlayingScreen(
   onStartViernesMix: (ViernesMood) -> Unit,
   onOpenStudio: () -> Unit,
   onOpenViernes: () -> Unit,
+  onOpenPlaylists: () -> Unit = onCollapse,
+  onOpenSettings: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
-  val context = LocalContext.current
   val track = uiState.playback.currentTrack ?: uiState.tracks.firstOrNull()
+  val staticVisualMode = uiState.staticVisualMode
+  val dynamicVisualsActive = !staticVisualMode && uiState.playback.isPlaying
+  val coverStyle = resolveMonolithCoverStyle(track)
+  val nanoBananaAssets = remember(coverStyle) { NanoBananaAssetSlotRegistry.resolve(coverStyle) }
 
   var viewMode by remember { mutableStateOf(NowPlayingViewMode.COVER) }
   var optionsMenuExpanded by remember { mutableStateOf(false) }
@@ -168,6 +178,7 @@ fun NowPlayingScreen(
   var showSleepTimerDialog by remember { mutableStateOf(false) }
   var showTagEditor by remember { mutableStateOf(false) }
   var showAddToPlaylistDialog by remember { mutableStateOf(false) }
+  var volumeHudState by remember { mutableStateOf(VolumeGestureHudState()) }
 
   var isDraggingSlider by remember { mutableStateOf(false) }
   var dragPositionMs by remember { mutableFloatStateOf(0f) }
@@ -176,7 +187,7 @@ fun NowPlayingScreen(
   var heartBounceTrigger by remember { mutableStateOf(false) }
   val heartScale by
     animateFloatAsState(
-      targetValue = if (heartBounceTrigger) 1.24f else 1.0f,
+      targetValue = if (heartBounceTrigger && !staticVisualMode) 1.24f else 1.0f,
       animationSpec = spring(dampingRatio = Spring.DampingRatioLowBouncy, stiffness = 550f),
       label = "heart_bounce",
     )
@@ -187,31 +198,16 @@ fun NowPlayingScreen(
     }
   }
 
-  // Atmósfera ambiental profundamente desaturada (máximo 12% de opacidad hacia negro puro #000000)
-  val fallbackGraphite = Color(0xFF1F232A)
-  var rawDominantTone by remember { mutableStateOf(fallbackGraphite) }
-  LaunchedEffect(track?.id, track?.artworkUri, track?.artworkResId) {
-    val extracted = extractDominantTone(context, track)
-    rawDominantTone =
-      if (extracted.red + extracted.green + extracted.blue < 0.15f) fallbackGraphite
-      else extracted
-  }
-  val animatedAmbientColor by
-    animateColorAsState(
-      targetValue = rawDominantTone,
-      animationSpec = tween(durationMillis = 600),
-      label = "now_playing_ambient",
-    )
-
-  // Escala animada de portada (1.0f reproduciendo, 0.92f en pausa)
-  val coverScale by
+  // Escala animada de portada (en modo estático permanece fija en 1.0f sin bucles)
+  val animatedCoverScale by
     animateFloatAsState(
-      targetValue = if (uiState.playback.isPlaying) 1.0f else 0.92f,
+      targetValue = if (staticVisualMode || uiState.playback.isPlaying) 1.0f else 0.92f,
       animationSpec = spring(dampingRatio = Spring.DampingRatioLowBouncy, stiffness = 240f),
       label = "cover_play_scale",
     )
+  val coverScale = if (staticVisualMode) 1.0f else animatedCoverScale
 
-  // Señal audiorítmica compartida a 60/120 fps (attack ~60ms, release ~220ms, reposo < 300ms)
+  // Señal audiorítmica compartida con cancelación estricta por modo estático, pausa y ciclo de vida STARTED
   val reactiveSignal =
     rememberAudioReactiveSignal(
       isPlaying = uiState.playback.isPlaying,
@@ -219,7 +215,41 @@ fun NowPlayingScreen(
       rmsRight = dspTelemetry.rmsRight,
       peakEnergy = dspTelemetry.peakEnergy,
       bpm = track?.bpm ?: 118,
+      staticVisualMode = staticVisualMode,
     )
+
+  // Brochas pre-asignadas para halos de portada y borde (cero asignaciones por frame)
+  val titaniumHaloBrush =
+    remember {
+      Brush.radialGradient(
+        colorStops =
+          arrayOf(
+            0.0f to TitaniumAccent,
+            0.50f to TitaniumAccent.copy(alpha = 0.56f),
+            0.78f to TitaniumAccent.copy(alpha = 0.16f),
+            1.0f to Color.Transparent,
+          )
+      )
+    }
+  val roseQuartzMicroHaloBrush =
+    remember {
+      Brush.radialGradient(
+        colorStops =
+          arrayOf(
+            0.0f to RoseQuartz,
+            0.58f to RoseQuartz.copy(alpha = 0.50f),
+            1.0f to Color.Transparent,
+          )
+      )
+    }
+  val coverRimBorderBrush =
+    remember {
+      Brush.verticalGradient(listOf(IvoryAccent, TitaniumAccent.copy(alpha = 0.72f)))
+    }
+  val badgeDotHaloBrush =
+    remember {
+      Brush.radialGradient(colors = listOf(RoseQuartz.copy(alpha = 0.18f), Color.Transparent))
+    }
 
   // Compresión táctil del botón central Play/Pause
   val playInteractionSource = remember { MutableInteractionSource() }
@@ -252,34 +282,14 @@ fun NowPlayingScreen(
     }
 
   Box(modifier = modifier.fillMaxSize().background(MonolithBlack)) {
-    // Degradado ambiental muy contenido (máx. 12% de opacidad fundido a negro puro #000000)
-    Box(
-      modifier =
-        Modifier.fillMaxSize()
-          .background(
-            Brush.verticalGradient(
-              colorStops =
-                arrayOf(
-                  0.0f to animatedAmbientColor.copy(alpha = 0.12f),
-                  0.36f to animatedAmbientColor.copy(alpha = 0.05f),
-                  0.66f to MonolithBlack,
-                  1.0f to MonolithBlack,
-                )
-            )
-          )
-    )
-    // Halo radial superior tenue (8%)
-    Box(
-      modifier =
-        Modifier.fillMaxWidth()
-          .height(380.dp)
-          .background(
-            Brush.radialGradient(
-              colors = listOf(animatedAmbientColor.copy(alpha = 0.08f), Color.Transparent),
-              center = Offset(520f, 160f),
-              radius = 860f,
-            )
-          )
+    // Capa 3D local estilo Nano Banana (iluminación/humo sutil sobre #000000) con modo Estático/Dinámico
+    NanoBananaAmbientLayer(
+      coverStyle = coverStyle,
+      isPlaying = uiState.playback.isPlaying,
+      staticVisualMode = staticVisualMode,
+      reactiveSignal = reactiveSignal,
+      assets = nanoBananaAssets,
+      modifier = Modifier.fillMaxSize(),
     )
 
     Column(
@@ -464,10 +474,22 @@ fun NowPlayingScreen(
                 verticalArrangement = Arrangement.Center,
               ) {
                 Box(
-                  modifier = Modifier.fillMaxWidth().weight(1f),
+                  modifier =
+                    Modifier.fillMaxWidth()
+                      .weight(1f)
+                      .nowPlayingStageGestures(
+                        invertHorizontalSwipe = uiState.invertHorizontalSwipe,
+                        enabled = true,
+                        onSkipNext = onSkipNext,
+                        onSkipPrevious = onSkipPrevious,
+                        onSwipeUpOpenQueue = { showQueueSheet = true },
+                        onSwipeDownOpenPlaylists = onOpenPlaylists,
+                        onVolumeHudChanged = { volumeHudState = it },
+                      )
+                      .testTag("now_playing_gesture_stage"),
                   contentAlignment = Alignment.Center,
                 ) {
-                  // 1. Halo ambiental audiorítmico: plata titanio (#C4CCD6) + matiz cálido RoseQuartz (0.06f)
+                  // 1. Halo ambiental audiorítmico: plata titanio (#C4CCD6) + micro-tinte <= 2% RoseQuartz
                   Box(
                     modifier =
                       Modifier.fillMaxWidth(0.98f)
@@ -481,20 +503,11 @@ fun NowPlayingScreen(
                           scaleY = haloScale
                         }
                         .background(
-                          brush =
-                            Brush.radialGradient(
-                              colorStops =
-                                arrayOf(
-                                  0.0f to TitaniumAccent,
-                                  0.50f to TitaniumAccent.copy(alpha = 0.56f),
-                                  0.78f to TitaniumAccent.copy(alpha = 0.16f),
-                                  1.0f to Color.Transparent,
-                                )
-                            ),
+                          brush = titaniumHaloBrush,
                           shape = CircleShape,
                         )
                   )
-                  // Matiz cálido translúcido RoseQuartz (respira suavemente solo mientras reproduce)
+                  // Micro-tinte cálido translúcido RoseQuartz (estrictamente <= 2% solo en modo dinámico)
                   Box(
                     modifier =
                       Modifier.fillMaxWidth(0.95f)
@@ -502,21 +515,13 @@ fun NowPlayingScreen(
                         .graphicsLayer {
                           val presence = reactiveSignal.presenceState.value
                           val energy = reactiveSignal.energyState.value
-                          alpha = (presence * (0.04f + 0.05f * energy)).coerceIn(0f, 0.09f)
+                          alpha = (presence * (0.010f + 0.010f * energy)).coerceIn(0f, 0.02f)
                           val warmScale = 0.97f + 0.06f * (presence * energy)
                           scaleX = warmScale
                           scaleY = warmScale
                         }
                         .background(
-                          brush =
-                            Brush.radialGradient(
-                              colorStops =
-                                arrayOf(
-                                  0.0f to RoseQuartz,
-                                  0.58f to RoseQuartz.copy(alpha = 0.50f),
-                                  1.0f to Color.Transparent,
-                                )
-                            ),
+                          brush = roseQuartzMicroHaloBrush,
                           shape = CircleShape,
                         )
                   )
@@ -537,6 +542,8 @@ fun NowPlayingScreen(
                       size = 340.dp,
                       cornerRadius = 20.dp,
                       shadowElevation = 18.dp,
+                      staticVisualMode = staticVisualMode,
+                      nanoBananaOverlayResId = nanoBananaAssets.lightDepthLayerResId,
                       modifier =
                         Modifier.fillMaxSize()
                           .shadow(
@@ -546,13 +553,14 @@ fun NowPlayingScreen(
                             spotColor = Color.Black,
                           ),
                     )
-                    // 2. Rim Light monocromático (0.08f -> 0.24f) + contorno shimmer solo reproduciendo
+                    // 2. Rim Light monocromático (0.08f -> 0.24f) + contorno shimmer solo reproduciendo en modo dinámico
                     Box(
                       modifier =
                         Modifier.fillMaxSize()
                           .obsidianContourShimmer(
                             cornerRadius = 20.dp,
-                            intensity = if (uiState.playback.isPlaying) 0.72f else 0f,
+                            intensity = if (dynamicVisualsActive) 0.72f else 0f,
+                            enabled = dynamicVisualsActive,
                           )
                           .graphicsLayer {
                             val pulse =
@@ -561,10 +569,7 @@ fun NowPlayingScreen(
                           }
                           .border(
                             width = 0.75.dp,
-                            brush =
-                              Brush.verticalGradient(
-                                listOf(IvoryAccent, TitaniumAccent.copy(alpha = 0.72f))
-                              ),
+                            brush = coverRimBorderBrush,
                             shape = RoundedCornerShape(20.dp),
                           )
                     )
@@ -585,6 +590,7 @@ fun NowPlayingScreen(
                   peakEnergy = dspTelemetry.peakEnergy,
                   height = 36.dp,
                   reactiveSignal = reactiveSignal,
+                  staticVisualMode = staticVisualMode,
                   modifier = Modifier.fillMaxWidth().testTag("reactive_wave_visualizer"),
                 )
               }
@@ -601,6 +607,7 @@ fun NowPlayingScreen(
                 bassBoostStrength = uiState.dspSettings.bassBoostStrength,
                 bandLevelsMb = uiState.dspSettings.bandLevelsMb,
                 dspTelemetry = dspTelemetry,
+                staticVisualMode = staticVisualMode,
                 onSeekTo = onSeekTo,
                 onEditLocalLyrics = { if (track != null) showLyricsEditorSheet = true },
                 modifier = Modifier.fillMaxSize().padding(top = 6.dp),
@@ -630,7 +637,10 @@ fun NowPlayingScreen(
                 letterSpacing = (-0.5).sp,
                 color = InkPrimary,
                 maxLines = 1,
-                modifier = Modifier.fillMaxWidth().basicMarquee(),
+                overflow = TextOverflow.Ellipsis,
+                modifier =
+                  if (dynamicVisualsActive) Modifier.fillMaxWidth().basicMarquee()
+                  else Modifier.fillMaxWidth(),
               )
               val artistAndAlbum =
                 when {
@@ -708,10 +718,7 @@ fun NowPlayingScreen(
                         scaleY = haloScale
                       }
                       .background(
-                        brush =
-                          Brush.radialGradient(
-                            colors = listOf(RoseQuartz.copy(alpha = 0.18f), Color.Transparent)
-                          ),
+                        brush = badgeDotHaloBrush,
                         shape = CircleShape,
                       )
                 )
@@ -735,7 +742,7 @@ fun NowPlayingScreen(
                   buildString {
                     append(if (isLiveStream) "En vivo" else activeProfileName)
                     if (uiState.dspSettings.dspEnabled && uiState.dspSettings.spatialSurroundEnabled) {
-                      append(" · THX 360°")
+                      append(" · ${uiState.dspSettings.spatialMode.label}")
                     }
                   },
                 fontFamily = FontFamily.SansSerif,
@@ -904,7 +911,8 @@ fun NowPlayingScreen(
               .border(0.75.dp, MonolithHairline, RoundedCornerShape(22.dp))
               .obsidianContourShimmer(
                 cornerRadius = 22.dp,
-                intensity = if (uiState.playback.isPlaying) 1.0f else 0.78f,
+                intensity = if (dynamicVisualsActive) 1.0f else 0f,
+                enabled = dynamicVisualsActive,
               )
               .padding(horizontal = 8.dp, vertical = 6.dp),
           horizontalArrangement = Arrangement.SpaceEvenly,
@@ -949,6 +957,18 @@ fun NowPlayingScreen(
         }
       }
     }
+
+    // HUD vertical de volumen (solo visible durante hold ~220 ms + arrastre vertical)
+    VolumeGestureHudOverlay(state = volumeHudState)
+
+    // Panel lateral tipo Edge (in-app) acoplado al borde derecho con systemGestureExclusion()
+    MyFlowEdgeSidePanel(
+      onOpenPlaylists = onOpenPlaylists,
+      onOpenQueue = { showQueueSheet = true },
+      onOpenStudio = onOpenStudio,
+      onOpenViernes = onOpenViernes,
+      onOpenSettings = onOpenSettings,
+    )
   }
 
   // HOJAS MODALES Y DIÁLOGOS

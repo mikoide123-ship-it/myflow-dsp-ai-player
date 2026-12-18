@@ -349,6 +349,7 @@ class PlaybackController(
         putInt(ProMusicPlaybackService.EXTRA_BASS_BOOST, settings.bassBoostStrength)
         putBoolean(ProMusicPlaybackService.EXTRA_SPATIAL_ENABLED, settings.spatialSurroundEnabled)
         putInt(ProMusicPlaybackService.EXTRA_SPATIAL_STRENGTH, settings.spatialStrength)
+        putString(ProMusicPlaybackService.EXTRA_SPATIAL_MODE, settings.spatialMode.id)
         putInt(ProMusicPlaybackService.EXTRA_CROSSFADE_SEC, settings.crossfadeSeconds)
         putBoolean(ProMusicPlaybackService.EXTRA_GAPLESS, settings.gaplessEnabled)
       }

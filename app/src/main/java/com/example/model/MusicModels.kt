@@ -79,6 +79,11 @@ enum class VisualizerMode(val label: String) {
   HALO_360("Halo 360°"),
 }
 
+enum class VisualRenderMode {
+  DYNAMIC,
+  STATIC,
+}
+
 @Serializable
 sealed interface AppRoute {
   @Serializable data object Library : AppRoute
@@ -145,6 +150,25 @@ data class EqPreset(
   val isThx360Profile: Boolean = false,
 )
 
+enum class SpatialMode(
+  val id: String,
+  val label: String,
+  val shortLabel: String,
+) {
+  MODE_3D("3d", "3D", "3D"),
+  MODE_360("360", "360°", "360°"),
+  THX("thx", "THX", "THX"),
+  LIVE_AUDITORIUM("live_auditorium", "Auditorio en Vivo", "Auditorio");
+
+  companion object {
+    fun fromId(raw: String?): SpatialMode {
+      if (raw.isNullOrBlank()) return THX
+      return entries.firstOrNull { it.id.equals(raw.trim(), ignoreCase = true) || it.name.equals(raw.trim(), ignoreCase = true) }
+        ?: THX
+    }
+  }
+}
+
 data class DspSettings(
   val dspEnabled: Boolean = true,
   val eqEnabled: Boolean = true,
@@ -156,6 +180,7 @@ data class DspSettings(
   val bassBoostStrength: Int = 250,
   val spatialSurroundEnabled: Boolean = true,
   val spatialStrength: Int = 650,
+  val spatialMode: SpatialMode = SpatialMode.THX,
   val crossfadeSeconds: Int = 4,
   val gaplessEnabled: Boolean = true,
   val offlineModeEnabled: Boolean = false,
@@ -254,6 +279,13 @@ sealed interface ViernesAiActionResult {
     val audiusCount: Int,
     val totalCount: Int,
   ) : ViernesAiActionResult
+
+  data class LocalLaneExecuted(
+    val presetName: String,
+    val sourceLabel: String,
+    val trackCount: Int,
+    val topTitles: List<String>,
+  ) : ViernesAiActionResult
 }
 
 data class ViernesAiUiState(
@@ -294,6 +326,7 @@ data class DeviceAcousticProfile(
   val bassBoostStrength: Int = 250,
   val spatialSurroundEnabled: Boolean = true,
   val spatialStrength: Int = 650,
+  val spatialModeId: String = SpatialMode.THX.id,
 )
 
 

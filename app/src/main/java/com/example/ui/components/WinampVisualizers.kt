@@ -3,12 +3,8 @@ package com.example.ui.components
 import android.content.Context
 import android.graphics.BitmapFactory
 import android.net.Uri
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
+import androidx.annotation.DrawableRes
+import androidx.compose.animation.core.withInfiniteAnimationFrameNanos
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -19,17 +15,25 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.model.Track
@@ -37,6 +41,7 @@ import com.example.ui.theme.IvoryAccent
 import com.example.ui.theme.MonolithBlack
 import com.example.ui.theme.MonolithSurfaceActive
 import com.example.ui.theme.RoseQuartz
+import kotlin.math.sin
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -48,65 +53,104 @@ fun formatDurationMs(ms: Long): String {
   return String.format("%02d:%02d", min, sec)
 }
 
+/**
+ * Mini barras de ecualizador con ciclo de vida estricto y transformación exclusiva en `graphicsLayer`.
+ * Cancela completamente el loop de animación en modo estático, pausa o background (`< STARTED`).
+ */
 @Composable
 fun AnimatedEqualizerBars(
   isPlaying: Boolean,
   barColor: Color = IvoryAccent,
+  staticVisualMode: Boolean = LocalStaticVisualMode.current,
   modifier: Modifier = Modifier,
 ) {
-  val transition = rememberInfiniteTransition(label = "eq_bars")
-  val b1 by
-    transition.animateFloat(
-      initialValue = 0.25f,
-      targetValue = 1.0f,
-      animationSpec =
-        infiniteRepeatable(
-          animation = tween(440, easing = FastOutSlowInEasing),
-          repeatMode = RepeatMode.Reverse,
-        ),
-      label = "b1",
-    )
-  val b2 by
-    transition.animateFloat(
-      initialValue = 0.95f,
-      targetValue = 0.30f,
-      animationSpec =
-        infiniteRepeatable(
-          animation = tween(360, easing = FastOutSlowInEasing),
-          repeatMode = RepeatMode.Reverse,
-        ),
-      label = "b2",
-    )
-  val b3 by
-    transition.animateFloat(
-      initialValue = 0.35f,
-      targetValue = 0.88f,
-      animationSpec =
-        infiniteRepeatable(
-          animation = tween(520, easing = FastOutSlowInEasing),
-          repeatMode = RepeatMode.Reverse,
-        ),
-      label = "b3",
+  val lifecycleOwner = LocalLifecycleOwner.current
+  val lifecycleState by rememberLifecycleState()
+  val isAnimationAllowed =
+    shouldAnimateVisuals(
+      staticVisualMode = staticVisualMode,
+      isPlaying = isPlaying,
+      lifecycleState = lifecycleState,
     )
 
-  val heights = if (isPlaying) listOf(b1, b2, b3) else listOf(0.32f, 0.55f, 0.28f)
+  val bar1 = remember { mutableFloatStateOf(0.32f) }
+  val bar2 = remember { mutableFloatStateOf(0.55f) }
+  val bar3 = remember { mutableFloatStateOf(0.28f) }
 
-  val barBrush = Brush.verticalGradient(listOf(Color.White, RoseQuartz))
+  LaunchedEffect(isAnimationAllowed, lifecycleOwner) {
+    if (!isAnimationAllowed) {
+      bar1.floatValue = 0.32f
+      bar2.floatValue = 0.55f
+      bar3.floatValue = 0.28f
+      return@LaunchedEffect
+    }
+
+    lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+      var lastFrameNanos = 0L
+      var elapsedSec = 0f
+      try {
+        while (true) {
+          withInfiniteAnimationFrameNanos { frameNanos ->
+            val dt =
+              if (lastFrameNanos == 0L) 0.016f
+              else ((frameNanos - lastFrameNanos) / 1_000_000_000f).coerceIn(0.001f, 0.05f)
+            lastFrameNanos = frameNanos
+            elapsedSec += dt
+
+            bar1.floatValue = 0.625f + 0.375f * sin(elapsedSec * 7.1f)
+            bar2.floatValue = 0.625f + 0.325f * sin(elapsedSec * 8.7f + 1.9f)
+            bar3.floatValue = 0.615f + 0.265f * sin(elapsedSec * 6.0f + 3.4f)
+          }
+        }
+      } finally {
+        bar1.floatValue = 0.32f
+        bar2.floatValue = 0.55f
+        bar3.floatValue = 0.28f
+      }
+    }
+  }
+
+  val barBrush = remember(barColor) { Brush.verticalGradient(listOf(barColor, RoseQuartz)) }
+  val barShape = remember { RoundedCornerShape(2.dp) }
 
   Row(
     modifier = modifier.height(14.dp),
     horizontalArrangement = Arrangement.spacedBy(2.dp),
     verticalAlignment = Alignment.Bottom,
   ) {
-    heights.forEach { frac ->
-      Box(
-        modifier =
-          Modifier.width(2.dp)
-            .height((14f * frac).dp)
-            .clip(RoundedCornerShape(2.dp))
-            .background(barBrush)
-      )
-    }
+    Box(
+      modifier =
+        Modifier.width(2.dp)
+          .height(14.dp)
+          .graphicsLayer {
+            scaleY = bar1.floatValue
+            transformOrigin = TransformOrigin(0.5f, 1f)
+          }
+          .clip(barShape)
+          .background(barBrush)
+    )
+    Box(
+      modifier =
+        Modifier.width(2.dp)
+          .height(14.dp)
+          .graphicsLayer {
+            scaleY = bar2.floatValue
+            transformOrigin = TransformOrigin(0.5f, 1f)
+          }
+          .clip(barShape)
+          .background(barBrush)
+    )
+    Box(
+      modifier =
+        Modifier.width(2.dp)
+          .height(14.dp)
+          .graphicsLayer {
+            scaleY = bar3.floatValue
+            transformOrigin = TransformOrigin(0.5f, 1f)
+          }
+          .clip(barShape)
+          .background(barBrush)
+    )
   }
 }
 
@@ -119,6 +163,8 @@ fun TrackArtwork(
   shadowElevation: Dp = 4.dp,
   showPlayingOverlay: Boolean = false,
   isPlaying: Boolean = false,
+  staticVisualMode: Boolean = LocalStaticVisualMode.current,
+  @DrawableRes nanoBananaOverlayResId: Int? = null,
 ) {
   val coverStyle = resolveMonolithCoverStyle(track)
   val shape = RoundedCornerShape(cornerRadius)
@@ -136,6 +182,7 @@ fun TrackArtwork(
     MonolithArtworkCanvas(
       style = coverStyle,
       contentDescriptionText = description,
+      nanoBananaOverlayResId = nanoBananaOverlayResId,
       modifier = Modifier.fillMaxSize(),
     )
 
@@ -146,7 +193,7 @@ fun TrackArtwork(
         model =
           ImageRequest.Builder(LocalContext.current)
             .data(artworkUri)
-            .crossfade(true)
+            .crossfade(!staticVisualMode)
             .build(),
         contentDescription = description,
         contentScale = ContentScale.Crop,
@@ -159,7 +206,11 @@ fun TrackArtwork(
         modifier = Modifier.fillMaxSize().background(MonolithBlack.copy(alpha = 0.54f)),
         contentAlignment = Alignment.Center,
       ) {
-        AnimatedEqualizerBars(isPlaying = isPlaying, barColor = IvoryAccent)
+        AnimatedEqualizerBars(
+          isPlaying = isPlaying,
+          barColor = IvoryAccent,
+          staticVisualMode = staticVisualMode,
+        )
       }
     }
   }

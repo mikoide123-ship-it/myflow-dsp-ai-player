@@ -18,11 +18,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Layers
@@ -39,6 +42,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -56,11 +61,14 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -69,10 +77,15 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.BuildConfig
+import com.example.audio.DspTelemetryState
+import com.example.audio.FloatingBubbleOverlayController
 import com.example.data.ai.GeminiDiagnostics
 import com.example.data.streaming.AudiusDiagnostics
+import com.example.model.AudioOutputDeviceInfo
+import com.example.model.DspSettings
 import com.example.model.GeminiKeySource
 import com.example.model.GeminiKeyStatus
+import com.example.model.Track
 import com.example.ui.theme.InkMuted
 import com.example.ui.theme.InkPrimary
 import com.example.ui.theme.InkSecondary
@@ -154,19 +167,34 @@ fun AjustesYAcercaSheet(
   crossfadeSeconds: Int,
   sleepTimerRemainingSec: Int?,
   geminiKeyStatus: GeminiKeyStatus,
+  staticVisualMode: Boolean = false,
+  invertHorizontalSwipe: Boolean = false,
+  floatingBubbleEnabled: Boolean = false,
   audiusDiagnostics: AudiusDiagnostics = AudiusDiagnostics(),
   geminiDiagnostics: GeminiDiagnostics = GeminiDiagnostics(),
+  audioOutputDevice: AudioOutputDeviceInfo = AudioOutputDeviceInfo(),
+  currentTrack: Track? = null,
+  dspSettings: DspSettings = DspSettings(),
+  dspTelemetry: DspTelemetryState = DspTelemetryState(),
+  isPlaying: Boolean = false,
   onSetCrossfadeSeconds: (Int) -> Unit,
   onSetSleepTimerMinutes: (Int) -> Unit,
+  onSetStaticVisualMode: (Boolean) -> Unit = {},
+  onSetInvertHorizontalSwipe: (Boolean) -> Unit = {},
+  onSetFloatingBubbleEnabled: (Boolean) -> Unit = {},
+  onOpenWelcomeOnboarding: () -> Unit = {},
   onSaveGeminiApiKey: (String) -> Unit,
   onClearGeminiApiKey: () -> Unit,
   onDismiss: () -> Unit,
 ) {
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+  val context = LocalContext.current
   val uriHandler = LocalUriHandler.current
   var linkedInError by remember { mutableStateOf<String?>(null) }
+  var overlayPermissionHint by remember { mutableStateOf<String?>(null) }
   var lastSelectedTimerMinutes by remember { mutableStateOf<Int?>(null) }
   var showGeminiKeyDialog by remember { mutableStateOf(false) }
+  var showVoiceFeedbackSheet by remember { mutableStateOf(false) }
 
   val remainingSeconds = sleepTimerRemainingSec ?: 0
   val isSleepTimerActive = remainingSeconds > 0
@@ -351,7 +379,235 @@ fun AjustesYAcercaSheet(
 
             HorizontalDivider(thickness = 0.5.dp, color = MonolithDivider)
 
-            // Bloque 3: Gestión segura BYOK de Gemini API Key (Viernes AI)
+            // Bloque 3: Visuales estáticos (ahorro de batería)
+            val visualModeRowShape = RoundedCornerShape(14.dp)
+            Row(
+              modifier =
+                Modifier.fillMaxWidth()
+                  .clip(visualModeRowShape)
+                  .background(MonolithSurface)
+                  .border(0.75.dp, MonolithHairline, visualModeRowShape)
+                  .toggleable(
+                    value = staticVisualMode,
+                    role = Role.Switch,
+                    onValueChange = onSetStaticVisualMode,
+                  )
+                  .padding(horizontal = 12.dp, vertical = 10.dp)
+                  .testTag("settings_static_visual_mode_toggle"),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+              Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+              ) {
+                Text(
+                  text = "Visuales estáticos (ahorro de batería)",
+                  fontFamily = FontFamily.SansSerif,
+                  fontWeight = FontWeight.Medium,
+                  fontSize = 13.5.sp,
+                  color = InkPrimary,
+                  maxLines = 2,
+                  overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                  text =
+                    if (staticVisualMode) {
+                      "Modo estático · Fondo fijo sin animaciones"
+                    } else {
+                      "Modo dinámico · Iluminación sutil solo al reproducir"
+                    },
+                  fontFamily = FontFamily.SansSerif,
+                  fontSize = 11.sp,
+                  color = InkMuted,
+                  maxLines = 2,
+                  overflow = TextOverflow.Ellipsis,
+                )
+              }
+
+              Switch(
+                checked = staticVisualMode,
+                onCheckedChange = null,
+                colors =
+                  SwitchDefaults.colors(
+                    checkedThumbColor = MonolithBlack,
+                    checkedTrackColor = IvoryAccent,
+                    checkedBorderColor = IvoryAccent,
+                    uncheckedThumbColor = TitaniumAccent,
+                    uncheckedTrackColor = MonolithSurfaceActive,
+                    uncheckedBorderColor = MonolithHairline,
+                  ),
+              )
+            }
+
+            HorizontalDivider(thickness = 0.5.dp, color = MonolithDivider)
+
+            // Bloque 3b: Invertir dirección de gestos horizontales en NowPlayingScreen
+            val swipeModeRowShape = RoundedCornerShape(14.dp)
+            Row(
+              modifier =
+                Modifier.fillMaxWidth()
+                  .clip(swipeModeRowShape)
+                  .background(MonolithSurface)
+                  .border(0.75.dp, MonolithHairline, swipeModeRowShape)
+                  .toggleable(
+                    value = invertHorizontalSwipe,
+                    role = Role.Switch,
+                    onValueChange = onSetInvertHorizontalSwipe,
+                  )
+                  .padding(horizontal = 12.dp, vertical = 10.dp)
+                  .testTag("settings_invert_horizontal_swipe_toggle"),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+              Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+              ) {
+                Text(
+                  text = "Invertir gestos horizontales",
+                  fontFamily = FontFamily.SansSerif,
+                  fontWeight = FontWeight.Medium,
+                  fontSize = 13.5.sp,
+                  color = InkPrimary,
+                  maxLines = 2,
+                  overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                  text =
+                    if (invertHorizontalSwipe) {
+                      "Invertido · Izquierda = Anterior · Derecha = Siguiente"
+                    } else {
+                      "Estándar · Izquierda = Siguiente · Derecha = Anterior"
+                    },
+                  fontFamily = FontFamily.SansSerif,
+                  fontSize = 11.sp,
+                  color = InkMuted,
+                  maxLines = 2,
+                  overflow = TextOverflow.Ellipsis,
+                )
+              }
+
+              Switch(
+                checked = invertHorizontalSwipe,
+                onCheckedChange = null,
+                colors =
+                  SwitchDefaults.colors(
+                    checkedThumbColor = MonolithBlack,
+                    checkedTrackColor = IvoryAccent,
+                    checkedBorderColor = IvoryAccent,
+                    uncheckedThumbColor = TitaniumAccent,
+                    uncheckedTrackColor = MonolithSurfaceActive,
+                    uncheckedBorderColor = MonolithHairline,
+                  ),
+              )
+            }
+
+            HorizontalDivider(thickness = 0.5.dp, color = MonolithDivider)
+
+            // Bloque 3c: Burbuja flotante opcional de bajo consumo (SYSTEM_ALERT_WINDOW)
+            val bubbleRowShape = RoundedCornerShape(14.dp)
+            val hasOverlayPermissionNow = FloatingBubbleOverlayController.hasOverlayPermission(context)
+            Column(
+              modifier = Modifier.fillMaxWidth(),
+              verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+              Row(
+                modifier =
+                  Modifier.fillMaxWidth()
+                    .clip(bubbleRowShape)
+                    .background(MonolithSurface)
+                    .border(0.75.dp, MonolithHairline, bubbleRowShape)
+                    .toggleable(
+                      value = floatingBubbleEnabled,
+                      role = Role.Switch,
+                      onValueChange = { requested ->
+                        if (requested) {
+                          if (FloatingBubbleOverlayController.hasOverlayPermission(context)) {
+                            overlayPermissionHint = null
+                            onSetFloatingBubbleEnabled(true)
+                          } else {
+                            overlayPermissionHint =
+                              "Concede permiso de superposición en Android y vuelve a activar la burbuja."
+                            runCatching {
+                              context.startActivity(
+                                FloatingBubbleOverlayController.createOverlayPermissionIntent(context)
+                              )
+                            }
+                          }
+                        } else {
+                          overlayPermissionHint = null
+                          onSetFloatingBubbleEnabled(false)
+                        }
+                      },
+                    )
+                    .padding(horizontal = 12.dp, vertical = 10.dp)
+                    .testTag("settings_floating_bubble_toggle"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+              ) {
+                Column(
+                  modifier = Modifier.weight(1f),
+                  verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                  Text(
+                    text = "Burbuja flotante (overlay)",
+                    fontFamily = FontFamily.SansSerif,
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 13.5.sp,
+                    color = InkPrimary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                  )
+                  Text(
+                    text =
+                      when {
+                        floatingBubbleEnabled && hasOverlayPermissionNow ->
+                          "Activa · Modo reposo automático (~28% opacidad)"
+                        !hasOverlayPermissionNow ->
+                          "Requiere permiso del sistema (mostrar sobre otras apps)"
+                        else ->
+                          "Mini-reproductor compacto desacoplado de bajo consumo"
+                      },
+                    fontFamily = FontFamily.SansSerif,
+                    fontSize = 11.sp,
+                    color = InkMuted,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                  )
+                }
+
+                Switch(
+                  checked = floatingBubbleEnabled,
+                  onCheckedChange = null,
+                  colors =
+                    SwitchDefaults.colors(
+                      checkedThumbColor = MonolithBlack,
+                      checkedTrackColor = IvoryAccent,
+                      checkedBorderColor = IvoryAccent,
+                      uncheckedThumbColor = TitaniumAccent,
+                      uncheckedTrackColor = MonolithSurfaceActive,
+                      uncheckedBorderColor = MonolithHairline,
+                    ),
+                )
+              }
+
+              overlayPermissionHint?.let { hint ->
+                Text(
+                  text = hint,
+                  fontFamily = FontFamily.SansSerif,
+                  fontSize = 11.sp,
+                  color = TitaniumAccent,
+                  modifier =
+                    Modifier.padding(horizontal = 4.dp)
+                      .testTag("settings_floating_bubble_permission_hint"),
+                )
+              }
+            }
+
+            HorizontalDivider(thickness = 0.5.dp, color = MonolithDivider)
+
+            // Bloque 4: Gestión segura BYOK de Gemini API Key (Viernes AI)
             val keyRowShape = RoundedCornerShape(14.dp)
             Row(
               modifier =
@@ -465,11 +721,78 @@ fun AjustesYAcercaSheet(
                 )
               }
             }
+
+            HorizontalDivider(thickness = 0.5.dp, color = MonolithDivider)
+
+            // Bloque 5: Reactivar mensaje de bienvenida / guía rápida
+            val welcomeRowShape = RoundedCornerShape(14.dp)
+            Row(
+              modifier =
+                Modifier.fillMaxWidth()
+                  .clip(welcomeRowShape)
+                  .background(MonolithSurface)
+                  .border(0.75.dp, MonolithHairline, welcomeRowShape)
+                  .obsidianPress(
+                    targetScale = 0.98f,
+                    role = Role.Button,
+                    onClick = onOpenWelcomeOnboarding,
+                  )
+                  .padding(horizontal = 12.dp, vertical = 11.dp)
+                  .testTag("settings_reopen_welcome_button"),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+              Box(
+                modifier =
+                  Modifier.size(32.dp)
+                    .clip(CircleShape)
+                    .background(MonolithSurfaceActive)
+                    .border(0.5.dp, TopBarActionBorder, CircleShape),
+                contentAlignment = Alignment.Center,
+              ) {
+                Icon(
+                  imageVector = Icons.Outlined.AutoAwesome,
+                  contentDescription = null,
+                  tint = TitaniumAccent,
+                  modifier = Modifier.size(16.dp),
+                )
+              }
+
+              Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+              ) {
+                Text(
+                  text = "Ver bienvenida / Guía rápida",
+                  fontFamily = FontFamily.SansSerif,
+                  fontWeight = FontWeight.Medium,
+                  fontSize = 13.5.sp,
+                  color = InkPrimary,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                  text = "Audio Pro DSP, Audius directo y Viernes AI híbrido",
+                  fontFamily = FontFamily.SansSerif,
+                  fontSize = 11.sp,
+                  color = InkMuted,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                )
+              }
+
+              Icon(
+                imageVector = Icons.Rounded.ChevronRight,
+                contentDescription = null,
+                tint = InkSectionLabel,
+                modifier = Modifier.size(16.dp),
+              )
+            }
           }
         }
 
         // =========================================================================
-        // SECCIÓN 1.5 — MICRO-PANEL DE DIAGNÓSTICO (TOTAL BLACK / OBSIDIAN #000000)
+        // SECCIÓN 1.5 — FICHA TÉCNICA / MODO INGENIERO HUD (OBSIDIAN #000000)
         // =========================================================================
         Column(
           modifier = Modifier.fillMaxWidth(),
@@ -484,6 +807,30 @@ fun AjustesYAcercaSheet(
           DiagnosticsMicroPanelCard(
             audiusDiagnostics = audiusDiagnostics,
             geminiDiagnostics = geminiDiagnostics,
+            audioOutputDevice = audioOutputDevice,
+            currentTrack = currentTrack,
+            dspSettings = dspSettings,
+            dspTelemetry = dspTelemetry,
+            geminiKeySource = geminiKeyStatus.source,
+            isPlaying = isPlaying,
+          )
+        }
+
+        // =========================================================================
+        // SECCIÓN 1.8 — BUZÓN DE FEEDBACK POR VOZ (EXCLUSIVO PARA DESARROLLADOR)
+        // =========================================================================
+        Column(
+          modifier = Modifier.fillMaxWidth(),
+          verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          Text(
+            text = "FEEDBACK DE USUARIOS",
+            style = SectionOverlineStyle,
+            modifier = Modifier.padding(horizontal = 4.dp),
+          )
+
+          VoiceFeedbackEntryCard(
+            onOpenFeedbackBox = { showVoiceFeedbackSheet = true },
           )
         }
 
@@ -507,7 +854,11 @@ fun AjustesYAcercaSheet(
                 .clip(heroCardShape)
                 .background(SheetCardSurface)
                 .border(0.75.dp, MonolithHairline, heroCardShape)
-                .obsidianContourShimmer(cornerRadius = 22.dp, intensity = 0.92f)
+                .obsidianContourShimmer(
+                  cornerRadius = 22.dp,
+                  intensity = if (staticVisualMode) 0f else 0.92f,
+                  enabled = !staticVisualMode,
+                )
                 .testTag("developer_spec_card"),
           ) {
             Column(
@@ -772,6 +1123,14 @@ fun AjustesYAcercaSheet(
         showGeminiKeyDialog = false
       },
       onDismiss = { showGeminiKeyDialog = false },
+    )
+  }
+
+  if (showVoiceFeedbackSheet) {
+    VoiceFeedbackModalSheet(
+      audiusDiagnostics = audiusDiagnostics,
+      geminiDiagnostics = geminiDiagnostics,
+      onDismiss = { showVoiceFeedbackSheet = false },
     )
   }
 }
@@ -1103,15 +1462,25 @@ private fun formatCountdownSeconds(remainingSec: Int): String {
 }
 
 /**
- * Micro-panel discreto de diagnóstico de red e IA en paleta Total Black / Obsidian (#000000),
- * conectado en vivo a `audiusDiagnostics` y `geminiDiagnostics`.
+ * Ficha Técnica (Modo Ingeniero HUD) en paleta Total Black / Obsidian (#000000),
+ * conectada en vivo (sin polling en pausa) a `audiusDiagnostics`, `geminiDiagnostics`,
+ * `audioOutputDevice`, `currentTrack`, `dspSettings`, `dspTelemetry` y origen de clave Gemini.
  */
 @Composable
 fun DiagnosticsMicroPanelCard(
   audiusDiagnostics: AudiusDiagnostics,
   geminiDiagnostics: GeminiDiagnostics,
+  audioOutputDevice: AudioOutputDeviceInfo = AudioOutputDeviceInfo(),
+  currentTrack: Track? = null,
+  dspSettings: DspSettings = DspSettings(),
+  dspTelemetry: DspTelemetryState = DspTelemetryState(),
+  geminiKeySource: GeminiKeySource = GeminiKeySource.NONE,
+  isPlaying: Boolean = false,
   modifier: Modifier = Modifier,
 ) {
+  val clipboardManager = LocalClipboardManager.current
+  var copiedNotice by remember { mutableStateOf(false) }
+
   val cardShape = RoundedCornerShape(18.dp)
   Column(
     modifier =
@@ -1124,6 +1493,125 @@ fun DiagnosticsMicroPanelCard(
         .testTag("settings_diagnostics_card"),
     verticalArrangement = Arrangement.spacedBy(10.dp),
   ) {
+    // Encabezado compacto Modo Ingeniero HUD + botón "Copiar diagnóstico"
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+      ) {
+        Text(
+          text = "MODO INGENIERO HUD",
+          fontFamily = FontFamily.SansSerif,
+          fontWeight = FontWeight.SemiBold,
+          fontSize = 10.sp,
+          letterSpacing = 1.0.sp,
+          color = TitaniumAccent,
+          maxLines = 1,
+        )
+        Box(
+          modifier =
+            Modifier.clip(RoundedCornerShape(50))
+              .background(MonolithSurface)
+              .border(0.5.dp, MonolithHairline, RoundedCornerShape(50))
+              .padding(horizontal = 6.dp, vertical = 1.dp),
+        ) {
+          Text(
+            text = if (isPlaying) "En vivo" else "En pausa",
+            fontFamily = FontFamily.SansSerif,
+            fontWeight = FontWeight.Medium,
+            fontSize = 9.sp,
+            color = if (isPlaying) RoseQuartz else InkSectionLabel,
+            maxLines = 1,
+          )
+        }
+      }
+
+      val copyShape = RoundedCornerShape(50)
+      Row(
+        modifier =
+          Modifier.clip(copyShape)
+            .background(MonolithSurfaceActive)
+            .border(0.5.dp, MonolithHairline, copyShape)
+            .obsidianPress(
+              targetScale = 0.96f,
+              role = Role.Button,
+              onClick = {
+                val report =
+                  EngineerHudDiagnosticsFormatter.formatDiagnosticReport(
+                    audiusDiagnostics = audiusDiagnostics,
+                    geminiDiagnostics = geminiDiagnostics,
+                    audioOutputDevice = audioOutputDevice,
+                    currentTrack = currentTrack,
+                    dspSettings = dspSettings,
+                    dspTelemetry = dspTelemetry,
+                    geminiKeySource = geminiKeySource,
+                    isPlaying = isPlaying,
+                  )
+                clipboardManager.setText(AnnotatedString(report))
+                copiedNotice = true
+              },
+            )
+            .padding(horizontal = 9.dp, vertical = 4.dp)
+            .testTag("diagnostics_copy_button"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+      ) {
+        Icon(
+          imageVector = Icons.Outlined.ContentCopy,
+          contentDescription = null,
+          tint = IvoryAccent,
+          modifier = Modifier.size(12.dp),
+        )
+        Text(
+          text = if (copiedNotice) "Copiado" else "Copiar diagnóstico",
+          fontFamily = FontFamily.SansSerif,
+          fontWeight = FontWeight.Medium,
+          fontSize = 10.5.sp,
+          color = IvoryAccent,
+          maxLines = 1,
+        )
+      }
+    }
+
+    HorizontalDivider(thickness = 0.5.dp, color = MonolithDivider)
+
+    // Bloque 0 — Telemetría de Audio, Pista/Stream, Pipeline DSP y Origen de clave Gemini
+    Column(
+      modifier = Modifier.fillMaxWidth(),
+      verticalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+      EngineerHudKeyValueRow(
+        label = "Salida",
+        value = EngineerHudDiagnosticsFormatter.formatAudioOutputLine(audioOutputDevice),
+        valueTag = "diagnostics_audio_output",
+      )
+      EngineerHudKeyValueRow(
+        label = "Pista / Stream",
+        value =
+          EngineerHudDiagnosticsFormatter.formatTrackStreamLine(
+            track = currentTrack,
+            telemetrySampleRateHz = dspTelemetry.sampleRateHz,
+          ),
+        valueTag = "diagnostics_track_stream",
+      )
+      EngineerHudKeyValueRow(
+        label = "DSP Pipeline",
+        value = EngineerHudDiagnosticsFormatter.formatDspPipelineLine(dspSettings, dspTelemetry),
+        valueTag = "diagnostics_dsp_pipeline",
+      )
+      EngineerHudKeyValueRow(
+        label = "Clave Gemini",
+        value = EngineerHudDiagnosticsFormatter.formatGeminiKeySource(geminiKeySource),
+        valueTag = "diagnostics_gemini_key_source",
+      )
+    }
+
+    HorizontalDivider(thickness = 0.5.dp, color = MonolithDivider)
+
     // Bloque 1 — Audius
     val audiusHealthy =
       audiusDiagnostics.lastHttpCode in 200..299 && audiusDiagnostics.lastErrorMessage == null
@@ -1343,6 +1831,39 @@ fun DiagnosticsMicroPanelCard(
         )
       }
     }
+  }
+}
+
+@Composable
+private fun EngineerHudKeyValueRow(
+  label: String,
+  value: String,
+  valueTag: String,
+) {
+  Row(
+    modifier = Modifier.fillMaxWidth(),
+    verticalAlignment = Alignment.Top,
+    horizontalArrangement = Arrangement.SpaceBetween,
+  ) {
+    Text(
+      text = label,
+      fontFamily = FontFamily.SansSerif,
+      fontWeight = FontWeight.Medium,
+      fontSize = 10.5.sp,
+      color = InkSectionLabel,
+      maxLines = 1,
+      modifier = Modifier.padding(end = 10.dp),
+    )
+    Text(
+      text = value,
+      fontFamily = FontFamily.SansSerif,
+      fontWeight = FontWeight.Medium,
+      fontSize = 10.5.sp,
+      color = SpecValueInk,
+      maxLines = 2,
+      overflow = TextOverflow.Ellipsis,
+      modifier = Modifier.weight(1f, fill = false).testTag(valueTag),
+    )
   }
 }
 

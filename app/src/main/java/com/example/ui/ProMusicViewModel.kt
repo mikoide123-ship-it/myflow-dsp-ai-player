@@ -19,6 +19,9 @@ import com.example.data.ai.GeminiInteractionsClient
 import com.example.data.ai.GeminiLongTaskModel
 import com.example.data.ai.GeminiToolCall
 import com.example.data.ai.LocalTrackHint
+import com.example.data.ai.ViernesHybridRouter
+import com.example.data.ai.ViernesLocalPreset
+import com.example.data.ai.ViernesRouteDecision
 import com.example.data.audio.MusicRepository
 import com.example.data.audio.ViernesDjEngine
 import com.example.data.local.ProMusicDatabase
@@ -33,6 +36,7 @@ import com.example.model.LibrarySourceMode
 import com.example.model.LibraryTab
 import com.example.model.PlaybackUiState
 import com.example.model.PlaylistSummary
+import com.example.model.SpatialMode
 import com.example.model.StreamingUiState
 import com.example.model.Track
 import com.example.model.TrackSource
@@ -53,6 +57,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 data class ProMusicUiState(
   val isLoading: Boolean = true,
@@ -80,6 +85,11 @@ data class ProMusicUiState(
   val geminiKeyStatus: GeminiKeyStatus = GeminiKeyStatus(),
   val viernesAi: ViernesAiUiState = ViernesAiUiState(),
   val audioOutputDevice: AudioOutputDeviceInfo = AudioOutputDeviceInfo(),
+  val staticVisualMode: Boolean = false,
+  val hasSeenWelcomeOnboarding: Boolean = false,
+  val isOnboardingLoaded: Boolean = false,
+  val invertHorizontalSwipe: Boolean = false,
+  val floatingBubbleEnabled: Boolean = false,
 )
 
 class ProMusicViewModel(application: Application) : AndroidViewModel(application) {
@@ -92,6 +102,7 @@ class ProMusicViewModel(application: Application) : AndroidViewModel(application
       baseUrl = BuildConfig.GEMINI_PROXY_BASE_URL.ifBlank { GeminiInteractionsClient.DEFAULT_BASE_URL }
     )
   private val geminiAgentService = GeminiAudioAgentService(interactionsClient = geminiInteractionsClient)
+  private val viernesHybridRouter = ViernesHybridRouter(geminiAgentService = geminiAgentService)
   private val settingsStore = SettingsDataStore(application)
   private val dspController = DspController.getInstance(application)
   private val audioOutputManager = AudioOutputProfileManager(application)
@@ -157,6 +168,21 @@ class ProMusicViewModel(application: Application) : AndroidViewModel(application
       ViernesAiBundle(keyStatus, aiUi, outputDevice, sessionId)
     }
 
+  private val uiPreferencesBundleFlow =
+    combine(
+      settingsStore.staticVisualMode,
+      settingsStore.hasSeenWelcomeOnboarding,
+      settingsStore.invertHorizontalSwipe,
+      settingsStore.floatingBubbleEnabled,
+    ) { staticVisual, hasSeenOnboarding, invertSwipe, bubbleEnabled ->
+      UiPreferencesBundle(
+        staticVisualMode = staticVisual,
+        hasSeenWelcomeOnboarding = hasSeenOnboarding,
+        invertHorizontalSwipe = invertSwipe,
+        floatingBubbleEnabled = bubbleEnabled,
+      )
+    }
+
   private data class StreamingBundle(
     val sourceMode: LibrarySourceMode,
     val streamingUi: StreamingUiState,
@@ -169,6 +195,13 @@ class ProMusicViewModel(application: Application) : AndroidViewModel(application
     val aiUi: ViernesAiUiState,
     val outputDevice: AudioOutputDeviceInfo,
     val audioSessionId: Int,
+  )
+
+  private data class UiPreferencesBundle(
+    val staticVisualMode: Boolean,
+    val hasSeenWelcomeOnboarding: Boolean,
+    val invertHorizontalSwipe: Boolean,
+    val floatingBubbleEnabled: Boolean,
   )
 
   val uiState: StateFlow<ProMusicUiState> =
@@ -191,6 +224,7 @@ class ProMusicViewModel(application: Application) : AndroidViewModel(application
         settingsStore.userProfile,
         streamingBundleFlow,
         viernesAiBundleFlow,
+        uiPreferencesBundleFlow,
       ) { values ->
         @Suppress("UNCHECKED_CAST")
         val allTracks = values[0] as List<Track>
@@ -215,6 +249,7 @@ class ProMusicViewModel(application: Application) : AndroidViewModel(application
         val profile = values[15] as UserProfile
         val streamBundle = values[16] as StreamingBundle
         val aiBundle = values[17] as ViernesAiBundle
+        val uiPrefs = values[18] as UiPreferencesBundle
 
         val activeSearchQuery =
           if (streamBundle.sourceMode == LibrarySourceMode.STREAMING) {
@@ -320,6 +355,11 @@ class ProMusicViewModel(application: Application) : AndroidViewModel(application
           geminiKeyStatus = aiBundle.keyStatus,
           viernesAi = aiBundle.aiUi,
           audioOutputDevice = aiBundle.outputDevice,
+          staticVisualMode = uiPrefs.staticVisualMode,
+          hasSeenWelcomeOnboarding = uiPrefs.hasSeenWelcomeOnboarding,
+          isOnboardingLoaded = true,
+          invertHorizontalSwipe = uiPrefs.invertHorizontalSwipe,
+          floatingBubbleEnabled = uiPrefs.floatingBubbleEnabled,
         )
       }
       .stateIn(
@@ -800,6 +840,15 @@ class ProMusicViewModel(application: Application) : AndroidViewModel(application
     }
   }
 
+  fun setSpatialMode(mode: SpatialMode) {
+    dspController.setSpatialMode(mode)
+    val updated = uiState.value.dspSettings.copy(spatialMode = mode)
+    viewModelScope.launch {
+      settingsStore.setSpatialMode(mode)
+      persistCurrentDeviceProfile(updated)
+    }
+  }
+
   fun setCrossfadeSeconds(seconds: Int) {
     viewModelScope.launch { settingsStore.setCrossfadeSeconds(seconds) }
   }
@@ -831,6 +880,22 @@ class ProMusicViewModel(application: Application) : AndroidViewModel(application
 
   fun setVisualizerMode(mode: VisualizerMode) {
     viewModelScope.launch { settingsStore.setVisualizerMode(mode) }
+  }
+
+  fun setStaticVisualMode(enabled: Boolean) {
+    viewModelScope.launch { settingsStore.setStaticVisualMode(enabled) }
+  }
+
+  fun setHasSeenWelcomeOnboarding(seen: Boolean) {
+    viewModelScope.launch { settingsStore.setHasSeenWelcomeOnboarding(seen) }
+  }
+
+  fun setInvertHorizontalSwipe(inverted: Boolean) {
+    viewModelScope.launch { settingsStore.setInvertHorizontalSwipe(inverted) }
+  }
+
+  fun setFloatingBubbleEnabled(enabled: Boolean) {
+    viewModelScope.launch { settingsStore.setFloatingBubbleEnabled(enabled) }
   }
 
   // Viernes Smart DJ
@@ -936,6 +1001,13 @@ class ProMusicViewModel(application: Application) : AndroidViewModel(application
     viernesAiJob?.cancel()
     viernesAiJob =
       viewModelScope.launch {
+        // Carril local instantáneo (0 llamadas a Gemini / 0 tokens / sin requerir API key)
+        val routeDecision = viernesHybridRouter.classify(cleanPrompt)
+        if (routeDecision is ViernesRouteDecision.LocalInstant) {
+          executeLocalInstantLane(decision = routeDecision, originalPrompt = cleanPrompt)
+          return@launch
+        }
+
         val storedUserKey = settingsStore.userGeminiApiKey.first()
         val (resolvedKey, _) =
           SettingsDataStore.resolveGeminiApiKey(
@@ -1241,6 +1313,154 @@ class ProMusicViewModel(application: Application) : AndroidViewModel(application
     ) to notice
   }
 
+  private suspend fun executeLocalInstantLane(
+    decision: ViernesRouteDecision.LocalInstant,
+    originalPrompt: String,
+  ) {
+    val preset = decision.preset
+    val stateSnapshot = uiState.value
+    val isOffline = offlineModeState.value
+
+    viernesAiState.update {
+      it.copy(
+        isProcessing = true,
+        lastPrompt = originalPrompt,
+        errorMessage = null,
+        errorSuggestsSettings = false,
+      )
+    }
+
+    // 1. Modo DJ: usa el motor local ViernesDjEngine (0 llamadas a Gemini)
+    if (preset.isDjMode) {
+      val djMix =
+        ViernesDjEngine.buildSmartQueue(
+          mood = preset.preferredMood,
+          allTracks = stateSnapshot.tracks,
+          offlineModeEnabled = isOffline,
+        )
+      if (djMix.tracks.isNotEmpty()) {
+        if (stateSnapshot.dspSettings.crossfadeSeconds == 0) {
+          settingsStore.setCrossfadeSeconds(4)
+        }
+        selectedViernesMood.value = preset.preferredMood
+        playbackSourceLabel.value = "Viernes Local · ${preset.displayName}"
+        playbackController.playQueue(djMix.tracks, 0)
+        showBanner("Modo DJ instantáneo · ${djMix.tracks.size} pistas")
+        viernesAiState.value =
+          ViernesAiUiState(
+            isProcessing = false,
+            lastPrompt = originalPrompt,
+            assistantMessage =
+              "Modo DJ activado al instante (0 tokens) con ${djMix.tracks.size} pistas de tu biblioteca y transición suave.",
+            actions =
+              listOf(
+                ViernesAiActionResult.LocalLaneExecuted(
+                  presetName = preset.displayName,
+                  sourceLabel = "Biblioteca Local",
+                  trackCount = djMix.tracks.size,
+                  topTitles = djMix.tracks.take(3).map { "${it.title} · ${it.artist}" },
+                )
+              ),
+          )
+        return
+      }
+    }
+
+    // 2. Coincidencia directa en biblioteca local (0 red / 0 Gemini)
+    val localMatches =
+      viernesHybridRouter.findMatchingLocalTracks(
+        preset = preset,
+        allTracks = stateSnapshot.tracks,
+        offlineModeEnabled = isOffline,
+      )
+    if (localMatches.isNotEmpty()) {
+      playTrackFromList(
+        track = localMatches.first(),
+        list = localMatches,
+        sourceLabel = "Viernes Local · ${preset.displayName}",
+      )
+      showBanner("Carril local · ${preset.displayName} (${localMatches.size} pistas)")
+      viernesAiState.value =
+        ViernesAiUiState(
+          isProcessing = false,
+          lastPrompt = originalPrompt,
+          assistantMessage =
+            "Reproduciendo ${preset.displayName} desde tu biblioteca local al instante (0 llamadas a Gemini).",
+          actions =
+            listOf(
+              ViernesAiActionResult.LocalLaneExecuted(
+                presetName = preset.displayName,
+                sourceLabel = "Biblioteca Local",
+                trackCount = localMatches.size,
+                topTitles = localMatches.take(3).map { "${it.title} · ${it.artist}" },
+              )
+            ),
+        )
+      return
+    }
+
+    // 3. Sin pistas locales coincidentes: búsqueda directa en DirectAudiusStreamingStore (sin Gemini)
+    if (isOffline) {
+      viernesAiState.value =
+        ViernesAiUiState(
+          isProcessing = false,
+          lastPrompt = originalPrompt,
+          assistantMessage = null,
+          errorMessage =
+            "No hay pistas locales de ${preset.displayName} y el modo sin conexión está activo.",
+          errorSuggestsSettings = false,
+        )
+      return
+    }
+
+    directStreamingStore.onSearchQueryChange(preset.audiusQuery)
+    directStreamingStore.submitSearchNow()
+
+    val directResultState =
+      withTimeoutOrNull(8_000L) {
+        directStreamingStore.streamingState.first { streamState ->
+          !streamState.isLoading && streamState.activeQuery == preset.audiusQuery
+        }
+      }
+
+    val audiusTracks = directResultState?.tracks.orEmpty()
+    if (audiusTracks.isNotEmpty()) {
+      playTrackFromList(
+        track = audiusTracks.first(),
+        list = audiusTracks,
+        sourceLabel = "Viernes Local · ${preset.displayName}",
+      )
+      showBanner("Carril local · ${preset.displayName} en Audius (${audiusTracks.size} pistas)")
+      viernesAiState.value =
+        ViernesAiUiState(
+          isProcessing = false,
+          lastPrompt = originalPrompt,
+          assistantMessage =
+            "Búsqueda directa de ${preset.displayName} en Audius sin usar Gemini (0 tokens).",
+          actions =
+            listOf(
+              ViernesAiActionResult.LocalLaneExecuted(
+                presetName = preset.displayName,
+                sourceLabel = "Audius Directo",
+                trackCount = audiusTracks.size,
+                topTitles = audiusTracks.take(3).map { "${it.title} · ${it.artist}" },
+              )
+            ),
+        )
+    } else {
+      val errText =
+        directResultState?.errorMessage
+          ?: "No se encontraron pistas directas de ${preset.displayName} en Audius."
+      viernesAiState.value =
+        ViernesAiUiState(
+          isProcessing = false,
+          lastPrompt = originalPrompt,
+          errorMessage = errText,
+          errorSuggestsSettings = false,
+        )
+    }
+  }
+
   private fun summarizeExecutedActions(actions: List<ViernesAiActionResult>): String =
     actions.joinToString(" ") { action ->
       when (action) {
@@ -1254,6 +1474,8 @@ class ProMusicViewModel(application: Application) : AndroidViewModel(application
           }
         is ViernesAiActionResult.HybridSessionBuilt ->
           "Sesión \"${action.moodDescription}\" iniciada (${action.localCount} locales + ${action.audiusCount} de Audius)."
+        is ViernesAiActionResult.LocalLaneExecuted ->
+          "${action.presetName} listo desde ${action.sourceLabel} (${action.trackCount} pistas, 0 tokens)."
       }
     }
 

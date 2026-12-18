@@ -57,6 +57,7 @@ fun MiniPlayerBar(
   durationMs: Long,
   onTogglePlayPause: () -> Unit,
   onOpenPlayer: () -> Unit,
+  staticVisualMode: Boolean = false,
   modifier: Modifier = Modifier,
 ) {
   val progress =
@@ -75,7 +76,8 @@ fun MiniPlayerBar(
         .border(0.75.dp, MonolithHairline, cardShape)
         .obsidianContourShimmer(
           cornerRadius = 14.dp,
-          intensity = if (isPlaying) 1.0f else 0.65f,
+          intensity = if (isPlaying && !staticVisualMode) 1.0f else 0f,
+          enabled = isPlaying && !staticVisualMode,
         )
         .testTag("mini_player_card")
         .clickable(onClick = onOpenPlayer),
@@ -91,6 +93,7 @@ fun MiniPlayerBar(
           size = 42.dp,
           cornerRadius = 8.dp,
           shadowElevation = 3.dp,
+          staticVisualMode = staticVisualMode,
         )
 
         Spacer(modifier = Modifier.width(12.dp))
@@ -101,7 +104,8 @@ fun MiniPlayerBar(
             style = MaterialTheme.typography.titleMedium,
             color = InkPrimary,
             maxLines = 1,
-            modifier = Modifier.basicMarquee(),
+            overflow = TextOverflow.Ellipsis,
+            modifier = if (staticVisualMode || !isPlaying) Modifier else Modifier.basicMarquee(),
           )
           Text(
             text =

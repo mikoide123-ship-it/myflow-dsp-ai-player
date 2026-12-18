@@ -71,6 +71,7 @@ class ProMusicPlaybackService : MediaSessionService() {
     const val EXTRA_BASS_BOOST = "extra_bass_boost"
     const val EXTRA_SPATIAL_ENABLED = "extra_spatial_enabled"
     const val EXTRA_SPATIAL_STRENGTH = "extra_spatial_strength"
+    const val EXTRA_SPATIAL_MODE = "extra_spatial_mode"
     const val EXTRA_CROSSFADE_SEC = "extra_crossfade_sec"
     const val EXTRA_GAPLESS = "extra_gapless"
     const val EXTRA_SLEEP_MINUTES = "extra_sleep_minutes"
@@ -100,6 +101,7 @@ class ProMusicPlaybackService : MediaSessionService() {
   private var sleepRemainingSec: Int? = null
   private var crossfadeMonitorJob: Job? = null
   private var activeAudioSessionId: Int = 0
+  private var floatingBubbleController: FloatingBubbleOverlayController? = null
 
   /**
    * Devuelve el `audioSessionId` activo de ExoPlayer (o `0` si aún no está asignado).
@@ -195,6 +197,38 @@ class ProMusicPlaybackService : MediaSessionService() {
               .build()
         }
 
+    floatingBubbleController =
+      FloatingBubbleOverlayController(
+        context = applicationContext,
+        onTogglePlayPause = {
+          if (player.isPlaying) {
+            player.pause()
+          } else {
+            if (player.playbackState == Player.STATE_ENDED) {
+              player.seekTo(0, 0L)
+            }
+            player.play()
+          }
+        },
+        onSkipNext = {
+          if (player.hasNextMediaItem()) {
+            player.seekToNextMediaItem()
+          } else if (player.mediaItemCount > 0) {
+            player.seekTo(0, 0L)
+          }
+        },
+        onOpenPlayer = {
+          val openIntent =
+            Intent(this, MainActivity::class.java).apply {
+              flags =
+                Intent.FLAG_ACTIVITY_NEW_TASK or
+                  Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                  Intent.FLAG_ACTIVITY_CLEAR_TOP
+            }
+          runCatching { startActivity(openIntent) }
+        },
+      )
+
     publishAudioSessionId(player.audioSessionId)
 
     player.addAnalyticsListener(
@@ -215,15 +249,28 @@ class ProMusicPlaybackService : MediaSessionService() {
       broadcastSessionExtras()
     }
 
+    serviceScope.launch {
+      settingsDataStore.floatingBubbleEnabled.collect { enabled ->
+        floatingBubbleController?.setEnabled(enabled)
+        syncFloatingBubbleState()
+      }
+    }
+
     player.addListener(
       object : Player.Listener {
         override fun onPlaybackStateChanged(playbackState: Int) {
           publishAudioSessionId(player.audioSessionId)
+          syncFloatingBubbleState()
+        }
+
+        override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) {
+          syncFloatingBubbleState()
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
           publishAudioSessionId(player.audioSessionId)
           dspController.setPlaybackActive(isPlaying)
+          syncFloatingBubbleState()
           if (isPlaying) {
             if (latestDspSettings.crossfadeSeconds > 0) {
               startCrossfadeMonitor()
@@ -255,6 +302,16 @@ class ProMusicPlaybackService : MediaSessionService() {
         .setCallback(SessionCallback())
         .build()
     broadcastSessionExtras()
+  }
+
+  private fun syncFloatingBubbleState() {
+    val hasMedia = player.mediaItemCount > 0 && player.playbackState != Player.STATE_IDLE
+    val title = player.currentMediaItem?.mediaMetadata?.title?.toString()
+    floatingBubbleController?.updatePlaybackState(
+      isPlaying = player.isPlaying,
+      hasActiveMedia = hasMedia,
+      title = title,
+    )
   }
 
   private fun publishAudioSessionId(rawSessionId: Int) {
@@ -389,6 +446,9 @@ class ProMusicPlaybackService : MediaSessionService() {
             args.getBoolean(EXTRA_SPATIAL_ENABLED, latestDspSettings.spatialSurroundEnabled)
           val spatialStrength =
             args.getInt(EXTRA_SPATIAL_STRENGTH, latestDspSettings.spatialStrength)
+          val spatialMode =
+            args.getString(EXTRA_SPATIAL_MODE)?.let { com.example.model.SpatialMode.fromId(it) }
+              ?: latestDspSettings.spatialMode
           val crossfade = args.getInt(EXTRA_CROSSFADE_SEC, latestDspSettings.crossfadeSeconds)
           val gapless = args.getBoolean(EXTRA_GAPLESS, latestDspSettings.gaplessEnabled)
 
@@ -404,6 +464,7 @@ class ProMusicPlaybackService : MediaSessionService() {
               bassBoostStrength = bass,
               spatialSurroundEnabled = spatialEnabled,
               spatialStrength = spatialStrength,
+              spatialMode = spatialMode,
               crossfadeSeconds = crossfade,
               gaplessEnabled = gapless,
             )
@@ -443,6 +504,8 @@ class ProMusicPlaybackService : MediaSessionService() {
   }
 
   override fun onDestroy() {
+    floatingBubbleController?.release()
+    floatingBubbleController = null
     dspController.setPlaybackActive(false)
     dspController.releaseSessionEffects()
     activeAudioSessionId = 0

@@ -190,6 +190,7 @@ class DspController private constructor(
     val swBassScale = if (binding.nativeBassBoostAttached) 0.35f else 1.0f
     val swSpatialScale = if (binding.nativeVirtualizerAttached) 0.55f else 1.0f
 
+    audioProcessor.setSpatialMode(settings.spatialMode)
     audioProcessor.setSpatialAndBassParams(
       bassBoostAmount = ((settings.bassBoostStrength / 1000f).coerceIn(0f, 1f)) * swBassScale,
       spatialEnabled = settings.spatialSurroundEnabled,
@@ -242,6 +243,10 @@ class DspController private constructor(
   fun setVirtualizerStrength(strength: Int) {
     val clean = strength.coerceIn(0, 1000)
     applySettings(_activeSettings.value.copy(spatialStrength = clean))
+  }
+
+  fun setSpatialMode(mode: com.example.model.SpatialMode) {
+    applySettings(_activeSettings.value.copy(spatialMode = mode))
   }
 
   /**

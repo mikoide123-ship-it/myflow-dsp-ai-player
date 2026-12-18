@@ -17,6 +17,7 @@ import com.example.model.DspSettings
 import com.example.model.EqPreset
 import com.example.model.GeminiKeySource
 import com.example.model.GeminiKeyStatus
+import com.example.model.SpatialMode
 import com.example.model.UserProfile
 import com.example.model.VisualizerMode
 import com.example.model.WinampSkin
@@ -34,7 +35,10 @@ object BuiltInEqPresets {
   val all: List<EqPreset> = DspPresets.toEqPresets()
 }
 
-class SettingsDataStore(private val context: Context) {
+class SettingsDataStore(
+  private val context: Context,
+  private val dataStore: DataStore<Preferences> = context.dspDataStore,
+) {
 
   private object Keys {
     val DSP_ENABLED = booleanPreferencesKey("dsp_master_enabled")
@@ -47,6 +51,7 @@ class SettingsDataStore(private val context: Context) {
     val BASS_BOOST = intPreferencesKey("bass_boost_strength")
     val SPATIAL_ENABLED = booleanPreferencesKey("spatial_surround_enabled")
     val SPATIAL_STRENGTH = intPreferencesKey("spatial_strength")
+    val SPATIAL_MODE = stringPreferencesKey("spatial_mode")
     val CROSSFADE_SECONDS = intPreferencesKey("crossfade_seconds")
     val GAPLESS_ENABLED = booleanPreferencesKey("gapless_enabled")
     val OFFLINE_MODE = booleanPreferencesKey("offline_mode_enabled")
@@ -57,12 +62,16 @@ class SettingsDataStore(private val context: Context) {
     val USER_EMAIL = stringPreferencesKey("user_email")
     val USER_PROVIDER = stringPreferencesKey("user_provider")
     val USER_GEMINI_API_KEY = stringPreferencesKey("user_gemini_api_key")
+    val STATIC_VISUAL_MODE = booleanPreferencesKey("static_visual_mode")
+    val HAS_SEEN_WELCOME_ONBOARDING = booleanPreferencesKey("has_seen_welcome_onboarding")
+    val INVERT_HORIZONTAL_SWIPE = booleanPreferencesKey("invert_horizontal_swipe")
+    val FLOATING_BUBBLE_ENABLED = booleanPreferencesKey("floating_bubble_enabled")
   }
 
   private val profileJson = Json { ignoreUnknownKeys = true }
 
   val dspSettings: Flow<DspSettings> =
-    context.dspDataStore.data.map { prefs ->
+    dataStore.data.map { prefs ->
       val parsedBands =
         prefs[Keys.BAND_LEVELS]
           ?.split(",")
@@ -80,6 +89,7 @@ class SettingsDataStore(private val context: Context) {
 
       val rawPresetId = prefs[Keys.ACTIVE_PRESET_ID] ?: DspPresets.ID_FLAT
       val resolvedPresetId = DspPresets.findById(rawPresetId)?.id ?: rawPresetId
+      val resolvedSpatialMode = SpatialMode.fromId(prefs[Keys.SPATIAL_MODE])
 
       DspSettings(
         dspEnabled = prefs[Keys.DSP_ENABLED] ?: true,
@@ -92,6 +102,7 @@ class SettingsDataStore(private val context: Context) {
         bassBoostStrength = (prefs[Keys.BASS_BOOST] ?: 250).coerceIn(0, 1000),
         spatialSurroundEnabled = prefs[Keys.SPATIAL_ENABLED] ?: true,
         spatialStrength = (prefs[Keys.SPATIAL_STRENGTH] ?: 650).coerceIn(0, 1000),
+        spatialMode = resolvedSpatialMode,
         crossfadeSeconds = (prefs[Keys.CROSSFADE_SECONDS] ?: 4).coerceIn(0, 12),
         gaplessEnabled = prefs[Keys.GAPLESS_ENABLED] ?: true,
         offlineModeEnabled = prefs[Keys.OFFLINE_MODE] ?: false,
@@ -101,20 +112,20 @@ class SettingsDataStore(private val context: Context) {
     }
 
   suspend fun setDspEnabled(enabled: Boolean) {
-    context.dspDataStore.edit { it[Keys.DSP_ENABLED] = enabled }
+    dataStore.edit { it[Keys.DSP_ENABLED] = enabled }
   }
 
   suspend fun setEqEnabled(enabled: Boolean) {
-    context.dspDataStore.edit { it[Keys.EQ_ENABLED] = enabled }
+    dataStore.edit { it[Keys.EQ_ENABLED] = enabled }
   }
 
   suspend fun setBassBoostEnabled(enabled: Boolean) {
-    context.dspDataStore.edit { it[Keys.BASS_BOOST_ENABLED] = enabled }
+    dataStore.edit { it[Keys.BASS_BOOST_ENABLED] = enabled }
   }
 
   suspend fun updateEqPreset(presetId: String, bandLevelsMb: List<Int>) {
     val clean = bandLevelsMb.take(10).map { it.coerceIn(-1200, 1200) }
-    context.dspDataStore.edit { prefs ->
+    dataStore.edit { prefs ->
       prefs[Keys.DSP_ENABLED] = true
       prefs[Keys.EQ_ENABLED] = true
       prefs[Keys.ACTIVE_PRESET_ID] = presetId
@@ -124,7 +135,7 @@ class SettingsDataStore(private val context: Context) {
 
   suspend fun applyPresetProfile(profile: DspPresetProfile) {
     val clean = profile.toEqPreset().bandLevelsMb.take(10).map { it.coerceIn(-1200, 1200) }
-    context.dspDataStore.edit { prefs ->
+    dataStore.edit { prefs ->
       prefs[Keys.DSP_ENABLED] = true
       prefs[Keys.EQ_ENABLED] = true
       prefs[Keys.ACTIVE_PRESET_ID] = profile.id
@@ -146,7 +157,7 @@ class SettingsDataStore(private val context: Context) {
   ) {
     val clean = bandLevelsMb.take(10).map { it.coerceIn(-1200, 1200) }
     val cleanBass = bassBoostStrength.coerceIn(0, 1000)
-    context.dspDataStore.edit { prefs ->
+    dataStore.edit { prefs ->
       prefs[Keys.DSP_ENABLED] = true
       prefs[Keys.EQ_ENABLED] = true
       prefs[Keys.ACTIVE_PRESET_ID] = presetId
@@ -165,11 +176,11 @@ class SettingsDataStore(private val context: Context) {
 
   suspend fun setPreAmpDb(preAmpDb: Float) {
     val clean = if (preAmpDb.isFinite()) preAmpDb.coerceIn(-12.0f, 6.0f) else 0.0f
-    context.dspDataStore.edit { it[Keys.PRE_AMP_DB] = clean }
+    dataStore.edit { it[Keys.PRE_AMP_DB] = clean }
   }
 
   suspend fun setAutoPreAmpEnabled(enabled: Boolean) {
-    context.dspDataStore.edit { it[Keys.AUTO_PRE_AMP] = enabled }
+    dataStore.edit { it[Keys.AUTO_PRE_AMP] = enabled }
   }
 
   suspend fun saveDeviceAcousticProfile(
@@ -191,18 +202,19 @@ class SettingsDataStore(private val context: Context) {
         bassBoostStrength = settings.bassBoostStrength.coerceIn(0, 1000),
         spatialSurroundEnabled = settings.spatialSurroundEnabled,
         spatialStrength = settings.spatialStrength.coerceIn(0, 1000),
+        spatialModeId = settings.spatialMode.id,
       )
     val encoded = runCatching { profileJson.encodeToString(profile) }.getOrNull() ?: return
     val deviceKey = stringPreferencesKey("device_profile_${device.profileKey}")
     val categoryKey = stringPreferencesKey("device_cat_${device.category.id}")
-    context.dspDataStore.edit { prefs ->
+    dataStore.edit { prefs ->
       prefs[deviceKey] = encoded
       prefs[categoryKey] = encoded
     }
   }
 
   suspend fun loadDeviceAcousticProfile(device: AudioOutputDeviceInfo): DeviceAcousticProfile? {
-    val prefs = context.dspDataStore.data.first()
+    val prefs = dataStore.data.first()
     val deviceKey = stringPreferencesKey("device_profile_${device.profileKey}")
     val categoryKey = stringPreferencesKey("device_cat_${device.category.id}")
     val raw = prefs[deviceKey] ?: prefs[categoryKey] ?: return null
@@ -216,7 +228,7 @@ class SettingsDataStore(private val context: Context) {
       } else {
         List(10) { 0 }
       }
-    context.dspDataStore.edit { prefs ->
+    dataStore.edit { prefs ->
       prefs[Keys.DSP_ENABLED] = profile.dspEnabled
       prefs[Keys.EQ_ENABLED] = profile.eqEnabled
       prefs[Keys.ACTIVE_PRESET_ID] = profile.presetId
@@ -227,12 +239,13 @@ class SettingsDataStore(private val context: Context) {
       prefs[Keys.BASS_BOOST] = profile.bassBoostStrength.coerceIn(0, 1000)
       prefs[Keys.SPATIAL_ENABLED] = profile.spatialSurroundEnabled
       prefs[Keys.SPATIAL_STRENGTH] = profile.spatialStrength.coerceIn(0, 1000)
+      prefs[Keys.SPATIAL_MODE] = SpatialMode.fromId(profile.spatialModeId).id
     }
   }
 
   suspend fun updateBandLevel(bandIndex: Int, levelMb: Int) {
     if (bandIndex !in 0..9) return
-    context.dspDataStore.edit { prefs ->
+    dataStore.edit { prefs ->
       val current =
         prefs[Keys.BAND_LEVELS]
           ?.split(",")
@@ -247,7 +260,7 @@ class SettingsDataStore(private val context: Context) {
 
   suspend fun setBassBoost(strength: Int) {
     val clean = strength.coerceIn(0, 1000)
-    context.dspDataStore.edit { prefs ->
+    dataStore.edit { prefs ->
       prefs[Keys.BASS_BOOST] = clean
       if (clean > 0) {
         prefs[Keys.BASS_BOOST_ENABLED] = true
@@ -256,35 +269,67 @@ class SettingsDataStore(private val context: Context) {
   }
 
   suspend fun setSpatialSurround(enabled: Boolean) {
-    context.dspDataStore.edit { it[Keys.SPATIAL_ENABLED] = enabled }
+    dataStore.edit { it[Keys.SPATIAL_ENABLED] = enabled }
   }
 
   suspend fun setSpatialStrength(strength: Int) {
-    context.dspDataStore.edit { it[Keys.SPATIAL_STRENGTH] = strength.coerceIn(0, 1000) }
+    dataStore.edit { it[Keys.SPATIAL_STRENGTH] = strength.coerceIn(0, 1000) }
+  }
+
+  suspend fun setSpatialMode(mode: SpatialMode) {
+    dataStore.edit { it[Keys.SPATIAL_MODE] = mode.id }
   }
 
   suspend fun setCrossfadeSeconds(seconds: Int) {
-    context.dspDataStore.edit { it[Keys.CROSSFADE_SECONDS] = seconds.coerceIn(0, 12) }
+    dataStore.edit { it[Keys.CROSSFADE_SECONDS] = seconds.coerceIn(0, 12) }
   }
 
   suspend fun setGaplessEnabled(enabled: Boolean) {
-    context.dspDataStore.edit { it[Keys.GAPLESS_ENABLED] = enabled }
+    dataStore.edit { it[Keys.GAPLESS_ENABLED] = enabled }
   }
 
   suspend fun setOfflineMode(enabled: Boolean) {
-    context.dspDataStore.edit { it[Keys.OFFLINE_MODE] = enabled }
+    dataStore.edit { it[Keys.OFFLINE_MODE] = enabled }
   }
 
   suspend fun setWinampSkin(skin: WinampSkin) {
-    context.dspDataStore.edit { it[Keys.WINAMP_SKIN] = skin.name }
+    dataStore.edit { it[Keys.WINAMP_SKIN] = skin.name }
   }
 
   suspend fun setVisualizerMode(mode: VisualizerMode) {
-    context.dspDataStore.edit { it[Keys.VISUALIZER_MODE] = mode.name }
+    dataStore.edit { it[Keys.VISUALIZER_MODE] = mode.name }
+  }
+
+  val staticVisualMode: Flow<Boolean> =
+    dataStore.data.map { prefs -> prefs[Keys.STATIC_VISUAL_MODE] ?: false }
+
+  suspend fun setStaticVisualMode(enabled: Boolean) {
+    dataStore.edit { it[Keys.STATIC_VISUAL_MODE] = enabled }
+  }
+
+  val hasSeenWelcomeOnboarding: Flow<Boolean> =
+    dataStore.data.map { prefs -> prefs[Keys.HAS_SEEN_WELCOME_ONBOARDING] ?: false }
+
+  suspend fun setHasSeenWelcomeOnboarding(seen: Boolean) {
+    dataStore.edit { it[Keys.HAS_SEEN_WELCOME_ONBOARDING] = seen }
+  }
+
+  val invertHorizontalSwipe: Flow<Boolean> =
+    dataStore.data.map { prefs -> prefs[Keys.INVERT_HORIZONTAL_SWIPE] ?: false }
+
+  suspend fun setInvertHorizontalSwipe(inverted: Boolean) {
+    dataStore.edit { it[Keys.INVERT_HORIZONTAL_SWIPE] = inverted }
+  }
+
+  val floatingBubbleEnabled: Flow<Boolean> =
+    dataStore.data.map { prefs -> prefs[Keys.FLOATING_BUBBLE_ENABLED] ?: false }
+
+  suspend fun setFloatingBubbleEnabled(enabled: Boolean) {
+    dataStore.edit { it[Keys.FLOATING_BUBBLE_ENABLED] = enabled }
   }
 
   val localLyrics: Flow<Map<String, String>> =
-    context.dspDataStore.data.map { prefs ->
+    dataStore.data.map { prefs ->
       prefs.asMap()
         .entries
         .mapNotNull { (key, value) ->
@@ -300,7 +345,7 @@ class SettingsDataStore(private val context: Context) {
 
   suspend fun saveTrackLyrics(trackId: String, lyrics: String) {
     val prefKey = stringPreferencesKey("lyrics_$trackId")
-    context.dspDataStore.edit { prefs ->
+    dataStore.edit { prefs ->
       val trimmed = lyrics.trim()
       if (trimmed.isEmpty()) {
         prefs.remove(prefKey)
@@ -311,7 +356,7 @@ class SettingsDataStore(private val context: Context) {
   }
 
   val userProfile: Flow<UserProfile> =
-    context.dspDataStore.data.map { prefs ->
+    dataStore.data.map { prefs ->
       UserProfile(
         isSignedIn = prefs[Keys.USER_IS_SIGNED_IN] ?: false,
         userName = prefs[Keys.USER_NAME].orEmpty(),
@@ -321,7 +366,7 @@ class SettingsDataStore(private val context: Context) {
     }
 
   suspend fun signInUser(name: String, email: String, provider: String = "local") {
-    context.dspDataStore.edit { prefs ->
+    dataStore.edit { prefs ->
       prefs[Keys.USER_IS_SIGNED_IN] = true
       prefs[Keys.USER_NAME] = name.trim()
       prefs[Keys.USER_EMAIL] = email.trim()
@@ -330,7 +375,7 @@ class SettingsDataStore(private val context: Context) {
   }
 
   suspend fun signOutUser() {
-    context.dspDataStore.edit { prefs ->
+    dataStore.edit { prefs ->
       prefs[Keys.USER_IS_SIGNED_IN] = false
       prefs.remove(Keys.USER_NAME)
       prefs.remove(Keys.USER_EMAIL)
@@ -340,13 +385,13 @@ class SettingsDataStore(private val context: Context) {
 
   // Gestión segura de Gemini API Key (BYOK en DataStore con prioridad sobre BuildConfig)
   val userGeminiApiKey: Flow<String?> =
-    context.dspDataStore.data.map { prefs ->
+    dataStore.data.map { prefs ->
       prefs[Keys.USER_GEMINI_API_KEY]?.trim()?.takeIf { it.isNotEmpty() }
     }
 
   suspend fun saveUserGeminiApiKey(apiKey: String) {
     val trimmed = apiKey.trim()
-    context.dspDataStore.edit { prefs ->
+    dataStore.edit { prefs ->
       if (trimmed.isEmpty()) {
         prefs.remove(Keys.USER_GEMINI_API_KEY)
       } else {
@@ -356,7 +401,7 @@ class SettingsDataStore(private val context: Context) {
   }
 
   suspend fun clearUserGeminiApiKey() {
-    context.dspDataStore.edit { prefs -> prefs.remove(Keys.USER_GEMINI_API_KEY) }
+    dataStore.edit { prefs -> prefs.remove(Keys.USER_GEMINI_API_KEY) }
   }
 
   companion object {

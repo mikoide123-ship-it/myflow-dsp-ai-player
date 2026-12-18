@@ -172,9 +172,9 @@ fun ViernesScreen(
               Text(
                 text =
                   if (uiState.geminiKeyStatus.isConfigured) {
-                    "Calibra las 10 bandas o mezcla Local + Audius"
+                    "Carril local 0 tokens + calibración 10 bandas"
                   } else {
-                    "Configura tu Gemini API Key para activarlo"
+                    "Carril local activo · Configura API Key para IA"
                   },
                 fontFamily = FontFamily.SansSerif,
                 fontSize = 11.5.sp,

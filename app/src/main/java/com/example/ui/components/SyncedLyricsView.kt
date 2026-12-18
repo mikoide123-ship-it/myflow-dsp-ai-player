@@ -183,6 +183,7 @@ fun SyncedLyricsView(
   bassBoostStrength: Int,
   bandLevelsMb: List<Int>,
   dspTelemetry: DspTelemetryState = DspTelemetryState(),
+  staticVisualMode: Boolean = false,
   onSeekTo: (Long) -> Unit,
   onEditLocalLyrics: () -> Unit,
   modifier: Modifier = Modifier,
@@ -218,6 +219,7 @@ fun SyncedLyricsView(
           size = 44.dp,
           cornerRadius = 8.dp,
           shadowElevation = 0.dp,
+          staticVisualMode = staticVisualMode,
         )
         Spacer(modifier = Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -267,6 +269,7 @@ fun SyncedLyricsView(
                 rmsRight = dspTelemetry.rmsRight,
                 peakEnergy = dspTelemetry.peakEnergy,
                 height = 104.dp,
+                staticVisualMode = staticVisualMode,
               )
               Text(
                 text = "Onda de audio expandida",

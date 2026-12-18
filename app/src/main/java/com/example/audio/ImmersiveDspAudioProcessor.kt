@@ -4,6 +4,7 @@ import androidx.media3.common.C
 import androidx.media3.common.audio.AudioProcessor.AudioFormat
 import androidx.media3.common.audio.BaseAudioProcessor
 import androidx.media3.common.util.UnstableApi
+import com.example.model.SpatialMode
 import java.nio.ByteBuffer
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
@@ -36,13 +37,13 @@ data class RawTelemetrySample(
  * Ejecuta 6 etapas en serie sobre audio Float normalizado [-1.0f, 1.0f]:
  * 1. Auto-Headroom y control dinámico de pre-ganancia (+ ganancia de crossfade sin clics)
  * 2. Ecualizador Gráfico real de 10 bandas (filtros Biquad RBJ con dirty-flags atómicos y smoothing)
- * 3. Motor Sub-Bass Psicoacústico ("THX Punch": Low-Shelf 60 Hz + generador armónico cálido)
- * 4. Motor Espacial 360° (Bass Mono-Maker <120 Hz + Matriz Mid/Side + Crossfeed Binaural ITD/ILD + Reflexiones Tempranas 3D)
+ * 3. Motor Sub-Bass Psicoacústico ("THX Punch" / Epicenter: Low-Shelf 60 Hz + generador armónico cálido)
+ * 4. Motor Espacial Multi-Modo (3D, 360°, THX y Auditorio en Vivo: Bass Mono-Maker <120 Hz + Matriz Mid/Side + Crossfeed Binaural ITD/ILD + Reflexiones Tempranas preasignadas)
  * 5. Claridad Vocal y "Aire Hi-Res" (High-Shelf 11 kHz)
- * 6. Limitador de Mastering Soft-Knee (-1.0 dBFS, attack ~1 ms, release ~60 ms + Padé tanh ceiling)
+ * 6. Limitador de Mastering Soft-Knee / True-Peak (-1.0 dBFS, techo -0.3 dBFS, attack ~1.5 ms, release ~60 ms)
  *
  * Garantías de tiempo real (Zero-GC / Zero-Stutter):
- * - Cero asignaciones de memoria dentro de [queueInput] (buffers preasignados potencia de 2).
+ * - Cero asignaciones de memoria dentro de [queueInput] (filtros Biquad y buffers potencia de 2 preasignados).
  * - Cero llamadas trascendentes (`tanh`, `exp`, `pow`) dentro del bucle de muestras:
  *   se usa aproximación racional de Padé para `tanh` y recálculo de coeficientes únicamente
  *   fuera del bucle caliente cuando un dirty-flag atómico está activo.
@@ -57,16 +58,21 @@ class ImmersiveDspAudioProcessor : BaseAudioProcessor() {
     private const val EQ_PEAKING_Q = 1.41
     private const val EQ_SHELF_Q = 0.70710678
     private const val MAX_SUPPORTED_SAMPLE_RATE = 192_000
-    private const val MAX_EARLY_REFLECTION_MS = 28.0
+    private const val MAX_EARLY_REFLECTION_MS = 65.0
     private const val MAX_CROSSFEED_MS = 1.2
     private const val CONTROL_UPDATE_STRIDE = 64
     private const val DENORMAL_GUARD = 1.0e-18f
-    private const val LIMITER_THRESHOLD_LINEAR = 0.89125094f // -1.0 dBFS
-    private const val LIMITER_CEILING_LINEAR = 0.96605088f // -0.3 dBFS techo duro
+    internal const val LIMITER_THRESHOLD_LINEAR = 0.89125094f // -1.0 dBFS
+    internal const val LIMITER_CEILING_LINEAR = 0.96605088f // -0.3 dBFS techo duro
     private const val LIMITER_KNEE_HEADROOM = LIMITER_CEILING_LINEAR - LIMITER_THRESHOLD_LINEAR
-    private const val LIMITER_ATTACK_SEC = 0.0015 // ~1.5 ms
-    private const val LIMITER_RELEASE_SEC = 0.060 // ~60 ms
+    internal const val LIMITER_ATTACK_SEC = 0.0015 // ~1.5 ms
+    internal const val LIMITER_RELEASE_SEC = 0.060 // ~60 ms
     private const val INV_32768 = 1.0f / 32768.0f
+
+    private const val MODE_ORDINAL_3D = 0
+    private const val MODE_ORDINAL_360 = 1
+    private const val MODE_ORDINAL_THX = 2
+    private const val MODE_ORDINAL_LIVE_AUDITORIUM = 3
 
     private fun nextPowerOfTwo(minValue: Int): Int {
       var v = 1
@@ -94,6 +100,7 @@ class ImmersiveDspAudioProcessor : BaseAudioProcessor() {
 
   @Volatile private var targetSpatialEnabled: Boolean = true
   @Volatile private var targetSpatialWidth: Float = 0.65f
+  @Volatile private var targetSpatialModeOrdinal: Int = SpatialMode.THX.ordinal
   @Volatile private var targetCrossfeedAmount: Float = 0.11f
   @Volatile private var targetAirExtraDb: Float = 0.0f
   @Volatile private var airDirty: Boolean = true
@@ -112,6 +119,7 @@ class ImmersiveDspAudioProcessor : BaseAudioProcessor() {
   private var localTargetSpatialEnabled: Boolean = true
   private var localTargetSpatialMix: Float = 1.0f
   private var localTargetSpatialWidth: Float = 0.65f
+  private var localSpatialModeOrdinal: Int = SpatialMode.THX.ordinal
   private var localTargetCrossfeed: Float = 0.11f
   private var cachedTargetHeadroomLinear: Float = 1.0f
 
@@ -139,7 +147,7 @@ class ImmersiveDspAudioProcessor : BaseAudioProcessor() {
   // --- Etapa 2: Banco de 10 filtros Biquad estéreo ---
   private val eqFilters = Array(10) { BiquadFilter() }
 
-  // --- Etapa 3: Sub-Bass Psicoacústico ("THX Punch") ---
+  // --- Etapa 3: Sub-Bass Psicoacústico ("THX Punch" / Epicenter) ---
   private val bassShelfFilter = BiquadFilter()
   private val subExtractFilter = BiquadFilter()
   private val harmonicBandFilter = BiquadFilter()
@@ -148,7 +156,7 @@ class ImmersiveDspAudioProcessor : BaseAudioProcessor() {
   private var dcBlockPrevInR = 0f
   private var dcBlockPrevOutR = 0f
 
-  // --- Etapa 4: Motor Espacial 360° ---
+  // --- Etapa 4: Motor Espacial Multi-Modo (3D, 360°, THX, Auditorio en Vivo) ---
   // Crossover Bass Mono-Maker < 120 Hz (2º orden)
   private val bassMonoLpf = BiquadFilter()
 
@@ -162,19 +170,41 @@ class ImmersiveDspAudioProcessor : BaseAudioProcessor() {
   private var crossfeedDelaySamples = 22
   private val crossfeedIldLpf = BiquadFilter()
 
-  // Reflexiones Tempranas 3D (11 ms, 17 ms, 23 ms descorrelacionadas + LPF 5 kHz) potencia de 2
+  // Reflexiones Tempranas / Sala preasignadas (hasta 65 ms a 192 kHz) potencia de 2
   private val erBufSize =
     nextPowerOfTwo(((MAX_SUPPORTED_SAMPLE_RATE * MAX_EARLY_REFLECTION_MS) / 1000.0).toInt() + 32)
   private val erBufMask = erBufSize - 1
   private val erDelayL = FloatArray(erBufSize)
   private val erDelayR = FloatArray(erBufSize)
   private var erWriteIdx = 0
+  // Taps THX (referencia cine: 11, 17, 23 ms)
   private var erTap1L = 485
   private var erTap2L = 750
   private var erTap3L = 1014
   private var erTap1R = 516
   private var erTap2R = 785
   private var erTap3R = 1054
+  // Taps 3D (campo cercano binaural: 8.5, 13.5, 19 ms)
+  private var er3dTap1L = 375
+  private var er3dTap2L = 595
+  private var er3dTap3L = 838
+  private var er3dTap1R = 410
+  private var er3dTap2R = 635
+  private var er3dTap3R = 886
+  // Taps 360° (escena envolvente amplia: 12.5, 19.5, 27 ms)
+  private var er360Tap1L = 551
+  private var er360Tap2L = 860
+  private var er360Tap3L = 1191
+  private var er360Tap1R = 591
+  private var er360Tap2R = 908
+  private var er360Tap3R = 1248
+  // Taps Auditorio en Vivo (sala de conciertos: 21, 35, 51 ms)
+  private var erHallTap1L = 926
+  private var erHallTap2L = 1544
+  private var erHallTap3L = 2249
+  private var erHallTap1R = 997
+  private var erHallTap2R = 1636
+  private var erHallTap3R = 2381
   private val erDampingLpf = BiquadFilter()
 
   // --- Etapa 5: Claridad Vocal y Aire Hi-Res (11 kHz High-Shelf) ---
@@ -269,10 +299,26 @@ class ImmersiveDspAudioProcessor : BaseAudioProcessor() {
   val isVirtualizerEnabled: Boolean
     get() = targetSpatialEnabled
 
+  val activeSpatialMode: SpatialMode
+    get() = SpatialMode.entries[targetSpatialModeOrdinal.coerceIn(0, SpatialMode.entries.lastIndex)]
+
   fun copyTargetBandGainsDb(dest: FloatArray) {
     val count = min(10, dest.size)
     for (i in 0 until count) {
       dest[i] = targetBandGainsDb[i]
+    }
+  }
+
+  /**
+   * Selecciona el modo espacial Zero-GC (`3D`, `360°`, `THX`, `Auditorio en Vivo`) sin asignaciones.
+   */
+  fun setSpatialMode(mode: SpatialMode) {
+    val ordinal = mode.ordinal
+    if (targetSpatialModeOrdinal != ordinal) {
+      targetSpatialModeOrdinal = ordinal
+      airDirty = true
+      anyFilterDirty.set(true)
+      headroomDirty.set(true)
     }
   }
 
@@ -434,13 +480,38 @@ class ImmersiveDspAudioProcessor : BaseAudioProcessor() {
     // Taps de retardo exactos en muestras para la frecuencia de muestreo real del track
     crossfeedDelaySamples = ((sr * 0.00048).toInt()).coerceIn(4, crossfeedBufSize - 2)
 
-    erTap1L = ((sr * 0.0110).toInt()).coerceIn(16, erBufSize - 4)
-    erTap2L = ((sr * 0.0170).toInt()).coerceIn(24, erBufSize - 4)
-    erTap3L = ((sr * 0.0230).toInt()).coerceIn(32, erBufSize - 4)
+    val maxTap = erBufSize - 4
+    // THX referencia cine (11, 17, 23 ms)
+    erTap1L = ((sr * 0.0110).toInt()).coerceIn(16, maxTap)
+    erTap2L = ((sr * 0.0170).toInt()).coerceIn(24, maxTap)
+    erTap3L = ((sr * 0.0230).toInt()).coerceIn(32, maxTap)
+    erTap1R = ((sr * 0.0117).toInt()).coerceIn(16, maxTap)
+    erTap2R = ((sr * 0.0178).toInt()).coerceIn(24, maxTap)
+    erTap3R = ((sr * 0.0239).toInt()).coerceIn(32, maxTap)
 
-    erTap1R = ((sr * 0.0117).toInt()).coerceIn(16, erBufSize - 4)
-    erTap2R = ((sr * 0.0178).toInt()).coerceIn(24, erBufSize - 4)
-    erTap3R = ((sr * 0.0239).toInt()).coerceIn(32, erBufSize - 4)
+    // 3D campo cercano binaural (8.5, 13.5, 19 ms)
+    er3dTap1L = ((sr * 0.0085).toInt()).coerceIn(16, maxTap)
+    er3dTap2L = ((sr * 0.0135).toInt()).coerceIn(24, maxTap)
+    er3dTap3L = ((sr * 0.0190).toInt()).coerceIn(32, maxTap)
+    er3dTap1R = ((sr * 0.0093).toInt()).coerceIn(16, maxTap)
+    er3dTap2R = ((sr * 0.0144).toInt()).coerceIn(24, maxTap)
+    er3dTap3R = ((sr * 0.0201).toInt()).coerceIn(32, maxTap)
+
+    // 360° escena envolvente omnidireccional (12.5, 19.5, 27 ms)
+    er360Tap1L = ((sr * 0.0125).toInt()).coerceIn(16, maxTap)
+    er360Tap2L = ((sr * 0.0195).toInt()).coerceIn(24, maxTap)
+    er360Tap3L = ((sr * 0.0270).toInt()).coerceIn(32, maxTap)
+    er360Tap1R = ((sr * 0.0134).toInt()).coerceIn(16, maxTap)
+    er360Tap2R = ((sr * 0.0206).toInt()).coerceIn(24, maxTap)
+    er360Tap3R = ((sr * 0.0283).toInt()).coerceIn(32, maxTap)
+
+    // Auditorio en Vivo (sala de conciertos: 21, 35, 51 ms)
+    erHallTap1L = ((sr * 0.0210).toInt()).coerceIn(16, maxTap)
+    erHallTap2L = ((sr * 0.0350).toInt()).coerceIn(24, maxTap)
+    erHallTap3L = ((sr * 0.0510).toInt()).coerceIn(32, maxTap)
+    erHallTap1R = ((sr * 0.0226).toInt()).coerceIn(16, maxTap)
+    erHallTap2R = ((sr * 0.0371).toInt()).coerceIn(24, maxTap)
+    erHallTap3R = ((sr * 0.0540).toInt()).coerceIn(32, maxTap)
 
     snapshotControlTargets()
     for (i in 0 until 10) {
@@ -519,6 +590,7 @@ class ImmersiveDspAudioProcessor : BaseAudioProcessor() {
     localTargetSpatialEnabled = spatialOn
     localTargetSpatialMix = if (spatialOn) 1.0f else 0.0f
     localTargetSpatialWidth = targetSpatialWidth
+    localSpatialModeOrdinal = targetSpatialModeOrdinal
     localTargetCrossfeed = targetCrossfeedAmount
   }
 
@@ -677,7 +749,7 @@ class ImmersiveDspAudioProcessor : BaseAudioProcessor() {
     }
 
     // =========================================================================
-    // ETAPA 4: Motor Espacial Inmersivo 360° (Mono-Bass + M/S + Crossfeed + ER)
+    // ETAPA 4: Motor Espacial Multi-Modo (3D, 360°, THX, Auditorio en Vivo)
     // =========================================================================
     val spatialMix = smoothedSpatialMix
     if (spatialMix > 0.002f) {
@@ -691,10 +763,74 @@ class ImmersiveDspAudioProcessor : BaseAudioProcessor() {
       val highR = dryR - lowR
       val lowMono = (lowL + lowR) * 0.5f
 
+      // Parámetros acústicos Zero-GC específicos del modo espacial activo
+      val mode = localSpatialModeOrdinal
+      val widthMult: Float
+      val crossfeedScale: Float
+      val erMixBase: Float
+      val erMixWidthScale: Float
+      val tap1L: Int
+      val tap2L: Int
+      val tap3L: Int
+      val tap1R: Int
+      val tap2R: Int
+      val tap3R: Int
+      when (mode) {
+        MODE_ORDINAL_3D -> {
+          widthMult = 0.68f
+          crossfeedScale = 1.32f
+          erMixBase = 0.035f
+          erMixWidthScale = 0.065f
+          tap1L = er3dTap1L
+          tap2L = er3dTap2L
+          tap3L = er3dTap3L
+          tap1R = er3dTap1R
+          tap2R = er3dTap2R
+          tap3R = er3dTap3R
+        }
+        MODE_ORDINAL_360 -> {
+          widthMult = 1.18f
+          crossfeedScale = 0.80f
+          erMixBase = 0.055f
+          erMixWidthScale = 0.095f
+          tap1L = er360Tap1L
+          tap2L = er360Tap2L
+          tap3L = er360Tap3L
+          tap1R = er360Tap1R
+          tap2R = er360Tap2R
+          tap3R = er360Tap3R
+        }
+        MODE_ORDINAL_LIVE_AUDITORIUM -> {
+          widthMult = 0.96f
+          crossfeedScale = 0.92f
+          erMixBase = 0.115f
+          erMixWidthScale = 0.145f
+          tap1L = erHallTap1L
+          tap2L = erHallTap2L
+          tap3L = erHallTap3L
+          tap1R = erHallTap1R
+          tap2R = erHallTap2R
+          tap3R = erHallTap3R
+        }
+        else -> {
+          // MODE_ORDINAL_THX (calibración de cine de referencia)
+          widthMult = 0.85f
+          crossfeedScale = 1.0f
+          erMixBase = 0.040f
+          erMixWidthScale = 0.080f
+          tap1L = erTap1L
+          tap2L = erTap2L
+          tap3L = erTap3L
+          tap1R = erTap1R
+          tap2R = erTap2R
+          tap3R = erTap3R
+        }
+      }
+
       // 4.2 Matriz Mid/Side (M/S) sobre medios y agudos
       val mid = (highL + highR) * 0.5f
       val side = (highL - highR) * 0.5f
-      val sideGain = 1.0f + smoothedSpatialWidth * 0.85f
+      val sideGain = 1.0f + smoothedSpatialWidth * widthMult
       val widenedL = lowMono + mid + side * sideGain
       val widenedR = lowMono + mid - side * sideGain
 
@@ -710,31 +846,32 @@ class ImmersiveDspAudioProcessor : BaseAudioProcessor() {
 
       val ildFromL = crossfeedIldLpf.processLeft(delayedL)
       val ildFromR = crossfeedIldLpf.processRight(delayedR)
-      val cfAmt = smoothedCrossfeed
+      val cfAmt = (smoothedCrossfeed * crossfeedScale).coerceIn(0.04f, 0.24f)
       val cfNorm = 1.0f / (1.0f + cfAmt * 0.5f)
       val binauralL = (widenedL + ildFromR * cfAmt) * cfNorm
       val binauralR = (widenedR + ildFromL * cfAmt) * cfNorm
 
-      // 4.4 Reflexiones Tempranas 3D (11 ms, 17 ms, 23 ms descorrelacionadas) con máscara bit a bit
+      // 4.4 Reflexiones Tempranas / Sala preasignadas por modo con máscara bit a bit
       val maskEr = erBufMask
       val wEr = erWriteIdx
-      val er1L = erDelayL[(wEr - erTap1L) and maskEr]
-      val er2L = erDelayR[(wEr - erTap2L) and maskEr]
-      val er3L = erDelayL[(wEr - erTap3L) and maskEr]
+      val er1L = erDelayL[(wEr - tap1L) and maskEr]
+      val er2L = erDelayR[(wEr - tap2L) and maskEr]
+      val er3L = erDelayL[(wEr - tap3L) and maskEr]
 
-      val er1R = erDelayR[(wEr - erTap1R) and maskEr]
-      val er2R = erDelayL[(wEr - erTap2R) and maskEr]
-      val er3R = erDelayR[(wEr - erTap3R) and maskEr]
-
-      erDelayL[wEr] = binauralL
-      erDelayR[wEr] = binauralR
-      erWriteIdx = (wEr + 1) and maskEr
+      val er1R = erDelayR[(wEr - tap1R) and maskEr]
+      val er2R = erDelayL[(wEr - tap2R) and maskEr]
+      val er3R = erDelayR[(wEr - tap3R) and maskEr]
 
       val rawRefL = er1L * 0.48f - er2L * 0.34f + er3L * 0.22f
       val rawRefR = er1R * 0.48f + er2R * 0.34f - er3R * 0.22f
       val dampedRefL = erDampingLpf.processLeft(rawRefL)
       val dampedRefR = erDampingLpf.processRight(rawRefR)
-      val erMix = 0.04f + 0.08f * smoothedSpatialWidth
+      val hallFeedback = if (mode == MODE_ORDINAL_LIVE_AUDITORIUM) 0.18f else 0.0f
+      erDelayL[wEr] = flushDenormal(binauralL + dampedRefR * hallFeedback)
+      erDelayR[wEr] = flushDenormal(binauralR + dampedRefL * hallFeedback)
+      erWriteIdx = (wEr + 1) and maskEr
+
+      val erMix = erMixBase + erMixWidthScale * smoothedSpatialWidth
 
       val wetL = binauralL + dampedRefL * erMix
       val wetR = binauralR + dampedRefR * erMix
@@ -856,7 +993,15 @@ class ImmersiveDspAudioProcessor : BaseAudioProcessor() {
     val autoCompDb =
       if (localTargetAutoPreAmpEnabled) {
         val bassTrimDb = localTargetBassAmount * 2.0f
-        val spatialTrimDb = if (localTargetSpatialEnabled) 0.5f else 0f
+        val spatialTrimDb =
+          if (localTargetSpatialEnabled) {
+            when (localSpatialModeOrdinal) {
+              MODE_ORDINAL_360, MODE_ORDINAL_LIVE_AUDITORIUM -> 0.8f
+              else -> 0.5f
+            }
+          } else {
+            0f
+          }
         val peakBoostDb = max(maxPosBandDb, bassTrimDb) + spatialTrimDb
         if (peakBoostDb > 0.05f) (-peakBoostDb).coerceIn(-12.0f, 0.0f) else 0.0f
       } else {
@@ -923,10 +1068,17 @@ class ImmersiveDspAudioProcessor : BaseAudioProcessor() {
       )
     }
 
-    // 3. Filtro High-Shelf Aire Hi-Res 11 kHz (+1.5 a +2.5 dB cuando Espacial está activo)
+    // 3. Filtro High-Shelf Aire Hi-Res 11 kHz (ajustado según modo espacial activo)
+    val modeAirOffset =
+      when (localSpatialModeOrdinal) {
+        MODE_ORDINAL_3D -> 0.3f
+        MODE_ORDINAL_360 -> 0.2f
+        MODE_ORDINAL_LIVE_AUDITORIUM -> -0.35f
+        else -> 0.0f
+      }
     val targetAirDb =
       if (localTargetSpatialEnabled) {
-        (1.5f + localTargetSpatialWidth * 1.0f + targetAirExtraDb).coerceIn(0.0f, 3.0f)
+        (1.5f + localTargetSpatialWidth * 1.0f + targetAirExtraDb + modeAirOffset).coerceIn(0.0f, 3.0f)
       } else {
         targetAirExtraDb.coerceIn(0.0f, 2.0f)
       }

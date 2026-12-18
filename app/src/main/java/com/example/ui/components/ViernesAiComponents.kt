@@ -38,6 +38,7 @@ import androidx.compose.material.icons.outlined.LibraryMusic
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Waves
 import androidx.compose.material3.CircularProgressIndicator
@@ -76,6 +77,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.audio.DspPresets
+import com.example.data.ai.ViernesLocalPreset
 import com.example.model.GeminiKeyStatus
 import com.example.model.Track
 import com.example.model.ViernesAiActionResult
@@ -339,99 +341,128 @@ fun ViernesAiCommandSheet(
           }
         }
 
-        // Aviso elegante si no hay clave configurada (ni BYOK ni BuildConfig)
-        if (!geminiKeyStatus.isConfigured) {
-          MissingGeminiKeyCard(onOpenSettings = onOpenSettings)
-        } else {
-          // Campo de comando rápido + dictado por voz nativo + botón enviar
-          val inputShape = RoundedCornerShape(16.dp)
-          Row(
-            modifier =
-              Modifier.fillMaxWidth()
-                .clip(inputShape)
-                .background(CardSurface)
-                .border(0.75.dp, MonolithHairline, inputShape)
-                .padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-          ) {
-            Box(modifier = Modifier.weight(1f).padding(vertical = 6.dp)) {
-              if (promptText.isEmpty()) {
-                Text(
-                  text = "Pide música en streaming o ajusta las 10 bandas...",
-                  fontFamily = FontFamily.SansSerif,
-                  fontSize = 13.5.sp,
-                  color = InkSectionLabel,
-                  maxLines = 2,
-                  overflow = TextOverflow.Ellipsis,
-                )
-              }
-              BasicTextField(
-                value = promptText,
-                onValueChange = { promptText = it },
-                enabled = !aiState.isProcessing,
-                textStyle =
-                  TextStyle(
-                    fontFamily = FontFamily.SansSerif,
-                    fontSize = 14.sp,
-                    color = InkPrimary,
-                  ),
-                cursorBrush = SolidColor(RoseQuartz),
-                maxLines = 3,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                keyboardActions = KeyboardActions(onSend = { sendCurrentPrompt() }),
-                modifier = Modifier.fillMaxWidth().testTag("viernes_ai_input"),
+        // Campo de comando rápido + dictado por voz nativo + botón enviar (siempre activo para carril local 0 tokens)
+        val inputShape = RoundedCornerShape(16.dp)
+        Row(
+          modifier =
+            Modifier.fillMaxWidth()
+              .clip(inputShape)
+              .background(CardSurface)
+              .border(0.75.dp, MonolithHairline, inputShape)
+              .padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Box(modifier = Modifier.weight(1f).padding(vertical = 6.dp)) {
+            if (promptText.isEmpty()) {
+              Text(
+                text =
+                  if (geminiKeyStatus.isConfigured) {
+                    "Pide un género al instante o ajusta las 10 bandas..."
+                  } else {
+                    "Pide Beliconas, Salsa, Cumbia, Sonidera, Baladas o Modo DJ..."
+                  },
+                fontFamily = FontFamily.SansSerif,
+                fontSize = 13.5.sp,
+                color = InkSectionLabel,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
               )
             }
-
-            IconButton(
-              onClick = { launchVoiceDictation() },
+            BasicTextField(
+              value = promptText,
+              onValueChange = { promptText = it },
               enabled = !aiState.isProcessing,
-              modifier =
-                Modifier.minimumInteractiveComponentSize().testTag("viernes_ai_voice_button"),
-            ) {
-              Icon(
-                imageVector = Icons.Rounded.Mic,
-                contentDescription = "Dictar comando por voz",
-                tint = TitaniumAccent,
-                modifier = Modifier.size(19.dp),
-              )
-            }
-
-            val canSend = promptText.isNotBlank() && !aiState.isProcessing
-            IconButton(
-              onClick = { sendCurrentPrompt() },
-              enabled = canSend,
-              modifier =
-                Modifier.minimumInteractiveComponentSize().testTag("viernes_ai_send_button"),
-            ) {
-              Box(
-                modifier =
-                  Modifier.size(34.dp)
-                    .clip(CircleShape)
-                    .background(if (canSend) IvoryAccent else MonolithSurfaceActive),
-                contentAlignment = Alignment.Center,
-              ) {
-                Icon(
-                  imageVector = Icons.Rounded.ArrowUpward,
-                  contentDescription = "Enviar comando a Viernes AI",
-                  tint = if (canSend) MonolithBlack else InkSectionLabel,
-                  modifier = Modifier.size(18.dp),
-                )
-              }
-            }
-          }
-
-          if (voiceError != null) {
-            Text(
-              text = voiceError.orEmpty(),
-              fontFamily = FontFamily.SansSerif,
-              fontSize = 11.5.sp,
-              color = MonolithError,
-              modifier = Modifier.padding(horizontal = 4.dp),
+              textStyle =
+                TextStyle(
+                  fontFamily = FontFamily.SansSerif,
+                  fontSize = 14.sp,
+                  color = InkPrimary,
+                ),
+              cursorBrush = SolidColor(RoseQuartz),
+              maxLines = 3,
+              keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+              keyboardActions = KeyboardActions(onSend = { sendCurrentPrompt() }),
+              modifier = Modifier.fillMaxWidth().testTag("viernes_ai_input"),
             )
           }
 
-          // 3 chips de acción inmediata
+          IconButton(
+            onClick = { launchVoiceDictation() },
+            enabled = !aiState.isProcessing,
+            modifier =
+              Modifier.minimumInteractiveComponentSize().testTag("viernes_ai_voice_button"),
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.Mic,
+              contentDescription = "Dictar comando por voz",
+              tint = TitaniumAccent,
+              modifier = Modifier.size(19.dp),
+            )
+          }
+
+          val canSend = promptText.isNotBlank() && !aiState.isProcessing
+          IconButton(
+            onClick = { sendCurrentPrompt() },
+            enabled = canSend,
+            modifier =
+              Modifier.minimumInteractiveComponentSize().testTag("viernes_ai_send_button"),
+          ) {
+            Box(
+              modifier =
+                Modifier.size(34.dp)
+                  .clip(CircleShape)
+                  .background(if (canSend) IvoryAccent else MonolithSurfaceActive),
+              contentAlignment = Alignment.Center,
+            ) {
+              Icon(
+                imageVector = Icons.Rounded.ArrowUpward,
+                contentDescription = "Enviar comando a Viernes AI",
+                tint = if (canSend) MonolithBlack else InkSectionLabel,
+                modifier = Modifier.size(18.dp),
+              )
+            }
+          }
+        }
+
+        if (voiceError != null) {
+          Text(
+            text = voiceError.orEmpty(),
+            fontFamily = FontFamily.SansSerif,
+            fontSize = 11.5.sp,
+            color = MonolithError,
+            modifier = Modifier.padding(horizontal = 4.dp),
+          )
+        }
+
+        // Carril Local Instantáneo (0 tokens / 0 llamadas a Gemini / sin API key)
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+          Text(
+            text = "CARRIL LOCAL INSTANTÁNEO · 0 TOKENS",
+            fontFamily = FontFamily.SansSerif,
+            fontWeight = FontWeight.Medium,
+            fontSize = 10.sp,
+            letterSpacing = 1.1.sp,
+            color = InkSectionLabel,
+            modifier = Modifier.padding(horizontal = 2.dp),
+          )
+          Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            ViernesLocalPreset.entries.forEach { preset ->
+              QuickAiActionChip(
+                icon = Icons.Rounded.Bolt,
+                label = preset.chipLabel,
+                enabled = !aiState.isProcessing,
+                tag = "viernes_local_chip_${preset.id}",
+                onClick = { onSubmitCommand(preset.displayName) },
+              )
+            }
+          }
+        }
+
+        // Chips avanzados de Gemini AI (calibración acústica / sesiones híbridas)
+        if (geminiKeyStatus.isConfigured) {
           Row(
             modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -473,103 +504,108 @@ fun ViernesAiCommandSheet(
               },
             )
           }
+        }
 
-          // Estado de procesamiento en curso
-          AnimatedVisibility(
-            visible = aiState.isProcessing,
-            enter = fadeIn(),
-            exit = fadeOut(),
+        // Estado de procesamiento en curso
+        AnimatedVisibility(
+          visible = aiState.isProcessing,
+          enter = fadeIn(),
+          exit = fadeOut(),
+        ) {
+          val loadingShape = RoundedCornerShape(16.dp)
+          Row(
+            modifier =
+              Modifier.fillMaxWidth()
+                .clip(loadingShape)
+                .background(CardSurface)
+                .border(0.75.dp, MonolithHairline, loadingShape)
+                .padding(horizontal = 14.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
           ) {
-            val loadingShape = RoundedCornerShape(16.dp)
-            Row(
-              modifier =
-                Modifier.fillMaxWidth()
-                  .clip(loadingShape)
-                  .background(CardSurface)
-                  .border(0.75.dp, MonolithHairline, loadingShape)
-                  .padding(horizontal = 14.dp, vertical = 14.dp),
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-              CircularProgressIndicator(
-                color = RoseQuartz,
-                strokeWidth = 2.dp,
-                modifier = Modifier.size(18.dp),
-              )
-              Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                  text = "Viernes AI está procesando...",
-                  fontFamily = FontFamily.SansSerif,
-                  fontWeight = FontWeight.Medium,
-                  fontSize = 13.sp,
-                  color = InkPrimary,
-                )
-                if (aiState.lastPrompt.isNotBlank()) {
-                  Text(
-                    text = aiState.lastPrompt,
-                    fontFamily = FontFamily.SansSerif,
-                    fontSize = 11.5.sp,
-                    color = InkMuted,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                  )
-                }
-              }
-            }
-          }
-
-          // Tarjeta de error limpio con acceso a Ajustes cuando aplique (401/403/clave)
-          if (!aiState.isProcessing && aiState.errorMessage != null) {
-            val errorShape = RoundedCornerShape(16.dp)
-            Column(
-              modifier =
-                Modifier.fillMaxWidth()
-                  .clip(errorShape)
-                  .background(CardSurface)
-                  .border(0.75.dp, MonolithError.copy(alpha = 0.45f), errorShape)
-                  .padding(14.dp)
-                  .testTag("viernes_ai_error_card"),
-              verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
+            CircularProgressIndicator(
+              color = RoseQuartz,
+              strokeWidth = 2.dp,
+              modifier = Modifier.size(18.dp),
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
               Text(
-                text = aiState.errorMessage,
+                text = "Viernes AI está procesando...",
                 fontFamily = FontFamily.SansSerif,
-                fontSize = 12.5.sp,
-                lineHeight = 17.sp,
+                fontWeight = FontWeight.Medium,
+                fontSize = 13.sp,
                 color = InkPrimary,
               )
-              if (aiState.errorSuggestsSettings) {
-                Box(
-                  modifier =
-                    Modifier.height(34.dp)
-                      .clip(RoundedCornerShape(50))
-                      .background(IvoryAccent)
-                      .obsidianPress(targetScale = 0.96f, role = Role.Button, onClick = onOpenSettings)
-                      .padding(horizontal = 14.dp)
-                      .testTag("viernes_ai_error_settings_button"),
-                  contentAlignment = Alignment.Center,
-                ) {
-                  Text(
-                    text = "Revisar clave en Ajustes",
-                    fontFamily = FontFamily.SansSerif,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 12.sp,
-                    color = MonolithBlack,
-                  )
-                }
+              if (aiState.lastPrompt.isNotBlank()) {
+                Text(
+                  text = aiState.lastPrompt,
+                  fontFamily = FontFamily.SansSerif,
+                  fontSize = 11.5.sp,
+                  color = InkMuted,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                )
               }
             }
           }
+        }
 
-          // Tarjeta de confirmación breve mostrando herramientas ejecutadas y curva EQ / pistas
-          if (!aiState.isProcessing &&
-            (aiState.assistantMessage != null || aiState.actions.isNotEmpty())
+        // Tarjeta de error limpio con acceso a Ajustes cuando aplique (401/403/clave)
+        if (!aiState.isProcessing && aiState.errorMessage != null) {
+          val errorShape = RoundedCornerShape(16.dp)
+          Column(
+            modifier =
+              Modifier.fillMaxWidth()
+                .clip(errorShape)
+                .background(CardSurface)
+                .border(0.75.dp, MonolithError.copy(alpha = 0.45f), errorShape)
+                .padding(14.dp)
+                .testTag("viernes_ai_error_card"),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
           ) {
-            ViernesConfirmationCard(
-              message = aiState.assistantMessage,
-              actions = aiState.actions,
+            Text(
+              text = aiState.errorMessage,
+              fontFamily = FontFamily.SansSerif,
+              fontSize = 12.5.sp,
+              lineHeight = 17.sp,
+              color = InkPrimary,
             )
+            if (aiState.errorSuggestsSettings) {
+              Box(
+                modifier =
+                  Modifier.height(34.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(IvoryAccent)
+                    .obsidianPress(targetScale = 0.96f, role = Role.Button, onClick = onOpenSettings)
+                    .padding(horizontal = 14.dp)
+                    .testTag("viernes_ai_error_settings_button"),
+                contentAlignment = Alignment.Center,
+              ) {
+                Text(
+                  text = "Revisar clave en Ajustes",
+                  fontFamily = FontFamily.SansSerif,
+                  fontWeight = FontWeight.SemiBold,
+                  fontSize = 12.sp,
+                  color = MonolithBlack,
+                )
+              }
+            }
           }
+        }
+
+        // Tarjeta de confirmación breve mostrando herramientas ejecutadas y curva EQ / pistas
+        if (!aiState.isProcessing &&
+          (aiState.assistantMessage != null || aiState.actions.isNotEmpty())
+        ) {
+          ViernesConfirmationCard(
+            message = aiState.assistantMessage,
+            actions = aiState.actions,
+          )
+        }
+
+        // Aviso opcional si aún no hay clave de Gemini (para calibración EQ y lenguaje natural)
+        if (!geminiKeyStatus.isConfigured) {
+          MissingGeminiKeyCard(onOpenSettings = onOpenSettings)
         }
       }
     }
@@ -837,6 +873,38 @@ private fun ViernesConfirmationCard(
               )
             }
             MiniTechPill("Activa")
+          }
+        }
+
+        is ViernesAiActionResult.LocalLaneExecuted -> {
+          Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Text(
+                text = "${action.presetName} · ${action.sourceLabel}",
+                fontFamily = FontFamily.SansSerif,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 12.5.sp,
+                color = InkPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f).padding(end = 8.dp),
+              )
+              MiniTechPill("Local · 0 tokens")
+            }
+            action.topTitles.forEach { titleLine ->
+              Text(
+                text = "• $titleLine",
+                fontFamily = FontFamily.SansSerif,
+                fontSize = 11.5.sp,
+                color = InkSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+            }
           }
         }
       }

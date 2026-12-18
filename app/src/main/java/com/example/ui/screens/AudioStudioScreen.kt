@@ -105,6 +105,7 @@ fun AudioStudioScreen(
   onSetBassBoost: (Int) -> Unit,
   onSetSpatialEnabled: (Boolean) -> Unit,
   onSetSpatialStrength: (Int) -> Unit,
+  onSetSpatialMode: (com.example.model.SpatialMode) -> Unit = {},
   onSetPreAmpDb: (Float) -> Unit = {},
   onSetAutoPreAmpEnabled: (Boolean) -> Unit = {},
   onSetCrossfadeSeconds: (Int) -> Unit,
@@ -656,14 +657,14 @@ fun AudioStudioScreen(
 
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                   Text(
-                    text = "Virtualizer · THX 360°",
+                    text = "Virtualizer · ${dsp.spatialMode.label}",
                     style = MaterialTheme.typography.titleMedium,
                     color = InkPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                   )
                   Text(
-                    text = "Escena espacial 360° con crossfeed binaural natural",
+                    text = "Escena espacial multi-modo (3D · 360° · THX · Auditorio)",
                     style = MaterialTheme.typography.bodySmall,
                     color = InkSecondary,
                     maxLines = 1,
@@ -678,6 +679,53 @@ fun AudioStudioScreen(
                   colors = monolithSwitchColors(),
                   modifier = Modifier.testTag("spatial_360_switch"),
                 )
+              }
+
+              // Selector compacto de modo espacial (3D | 360° | THX | Auditorio)
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                com.example.model.SpatialMode.entries.forEach { mode ->
+                  val isSelected = dsp.spatialMode == mode
+                  val pillEnabled = dsp.dspEnabled && dsp.spatialSurroundEnabled
+                  Box(
+                    modifier =
+                      Modifier.weight(1f)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(
+                          when {
+                            isSelected && pillEnabled -> IvoryAccent
+                            isSelected -> MonolithSurfaceActive
+                            else -> DarkObsidianCanvas
+                          }
+                        )
+                        .border(
+                          width = 0.75.dp,
+                          color = if (isSelected && pillEnabled) IvoryAccent else MonolithHairline,
+                          shape = RoundedCornerShape(10.dp),
+                        )
+                        .clickable(enabled = pillEnabled) { onSetSpatialMode(mode) }
+                        .padding(vertical = 8.dp)
+                        .testTag("spatial_mode_${mode.id}"),
+                    contentAlignment = Alignment.Center,
+                  ) {
+                    Text(
+                      text = mode.shortLabel,
+                      style = MaterialTheme.typography.labelMedium,
+                      fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                      color =
+                        when {
+                          isSelected && pillEnabled -> MonolithBlack
+                          pillEnabled -> InkPrimary
+                          else -> InkTertiary
+                        },
+                      maxLines = 1,
+                      overflow = TextOverflow.Ellipsis,
+                    )
+                  }
+                }
               }
 
               Row(
