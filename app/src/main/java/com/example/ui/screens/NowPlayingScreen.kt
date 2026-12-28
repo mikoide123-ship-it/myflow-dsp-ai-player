@@ -375,8 +375,8 @@ fun NowPlayingScreen(
               modifier =
                 Modifier.size(34.dp)
                   .clip(CircleShape)
-                  .background(ObsidianGlassSurface.copy(alpha = 0.82f))
-                  .border(0.75.dp, GeminiBlueBorderSubtle, CircleShape),
+                  .background(Color.White.copy(alpha = 0.05f))
+                  .border(0.5.dp, Color.White.copy(alpha = 0.09f), CircleShape),
               contentAlignment = Alignment.Center,
             ) {
               Icon(
@@ -388,26 +388,17 @@ fun NowPlayingScreen(
             }
           }
 
-          Column(
-            modifier = Modifier.weight(1f).padding(horizontal = 6.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
+          Box(
+            modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
+            contentAlignment = Alignment.Center,
           ) {
-            Text(
-              text = "REPRODUCIENDO DESDE",
-              fontFamily = FontFamily.SansSerif,
-              fontWeight = FontWeight.Medium,
-              fontSize = 10.sp,
-              letterSpacing = 1.2.sp,
-              color = InkSectionLabel,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-            )
             Text(
               text = uiState.playbackSourceLabel,
               fontFamily = FontFamily.SansSerif,
-              fontWeight = FontWeight.SemiBold,
-              fontSize = 12.sp,
-              color = InkPrimary,
+              fontWeight = FontWeight.Medium,
+              fontSize = 11.5.sp,
+              letterSpacing = 0.25.sp,
+              color = InkSecondary,
               maxLines = 1,
               overflow = TextOverflow.Ellipsis,
             )
@@ -423,8 +414,8 @@ fun NowPlayingScreen(
                 modifier =
                   Modifier.size(34.dp)
                     .clip(CircleShape)
-                    .background(ObsidianGlassSurface.copy(alpha = 0.82f))
-                    .border(0.75.dp, GeminiBlueBorderSubtle, CircleShape),
+                    .background(Color.White.copy(alpha = 0.05f))
+                    .border(0.5.dp, Color.White.copy(alpha = 0.09f), CircleShape),
                 contentAlignment = Alignment.Center,
               ) {
                 Icon(
@@ -525,8 +516,8 @@ fun NowPlayingScreen(
           Row(
             modifier =
               Modifier.clip(RoundedCornerShape(50))
-                .background(ObsidianGlassSurface.copy(alpha = 0.86f))
-                .border(0.75.dp, MonolithHairline, RoundedCornerShape(50))
+                .background(ObsidianGlassSurface.copy(alpha = 0.78f))
+                .border(0.5.dp, Color.White.copy(alpha = 0.09f), RoundedCornerShape(50))
                 .padding(3.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(2.dp),
@@ -1016,8 +1007,8 @@ fun NowPlayingScreen(
               modifier =
                 Modifier.size(42.dp)
                   .clip(CircleShape)
-                  .background(ObsidianGlassSurface.copy(alpha = 0.86f))
-                  .border(0.75.dp, MonolithHairline, CircleShape),
+                  .background(Color.White.copy(alpha = 0.05f))
+                  .border(0.5.dp, Color.White.copy(alpha = 0.09f), CircleShape),
               contentAlignment = Alignment.Center,
             ) {
               Icon(
@@ -1075,8 +1066,8 @@ fun NowPlayingScreen(
               modifier =
                 Modifier.size(42.dp)
                   .clip(CircleShape)
-                  .background(ObsidianGlassSurface.copy(alpha = 0.86f))
-                  .border(0.75.dp, MonolithHairline, CircleShape),
+                  .background(Color.White.copy(alpha = 0.05f))
+                  .border(0.5.dp, Color.White.copy(alpha = 0.09f), CircleShape),
               contentAlignment = Alignment.Center,
             ) {
               Icon(
@@ -1145,8 +1136,8 @@ fun NowPlayingScreen(
             Modifier.fillMaxWidth()
               .padding(bottom = 8.dp)
               .clip(RoundedCornerShape(22.dp))
-              .background(ObsidianGlassSurface.copy(alpha = 0.90f))
-              .border(0.75.dp, GeminiBlueBorderSubtle, RoundedCornerShape(22.dp))
+              .background(ObsidianGlassSurface.copy(alpha = 0.86f))
+              .border(0.5.dp, Color.White.copy(alpha = 0.11f), RoundedCornerShape(22.dp))
               .obsidianContourShimmer(
                 cornerRadius = 22.dp,
                 intensity = if (dynamicVisualsActive) 0.90f else 0f,

@@ -1,0 +1,17 @@
+# Baseline Profile for MyFlow DSP AI Player
+# Optimizes cold start, Compose rendering paths, and Zero-GC audio DSP classes on ART.
+
+Lcom/example/MainActivity;
+Lcom/example/ui/ProMusicViewModel;
+Lcom/example/ui/screens/NowPlayingScreenKt;
+Lcom/example/ui/components/HiFi3DDialCanvasKt;
+Lcom/example/ui/components/NanoBananaAmbientVisualsKt;
+Lcom/example/ui/components/ReactiveWaveVisualizerKt;
+Lcom/example/audio/ImmersiveDspAudioProcessor;
+Lcom/example/audio/BiquadFilter;
+Lcom/example/audio/DspController;
+Lcom/example/audio/PlaybackController;
+
+HSPLcom/example/MainActivity;->onCreate(Landroid/os/Bundle;)V
+HSPLcom/example/audio/ImmersiveDspAudioProcessor;->queueInput(Ljava/nio/ByteBuffer;)V
+HSPLcom/example/audio/BiquadFilter;->process(F)F
