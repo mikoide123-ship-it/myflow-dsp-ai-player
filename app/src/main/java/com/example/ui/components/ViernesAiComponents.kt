@@ -52,7 +52,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -65,6 +67,8 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -77,7 +81,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.audio.DspPresets
+import com.example.data.ai.GeminiDiagnostics
 import com.example.data.ai.ViernesLocalPreset
+import com.example.model.DspSettings
+import com.example.model.EqPreset
 import com.example.model.GeminiKeyStatus
 import com.example.model.Track
 import com.example.model.ViernesAiActionResult
@@ -92,28 +99,42 @@ import com.example.ui.theme.MonolithDivider
 import com.example.ui.theme.MonolithError
 import com.example.ui.theme.MonolithHairline
 import com.example.ui.theme.MonolithSurfaceActive
-import com.example.ui.theme.RoseQuartz
+import com.example.ui.theme.GeminiBlue
+import com.example.ui.theme.GeminiBlueBorder
+import com.example.ui.theme.GeminiBlueLight
 import com.example.ui.theme.TitaniumAccent
 import java.util.Locale
+import kotlinx.coroutines.delay
 
-private val PillSurface = Color(0xFF15171D)
-private val SheetBackground = Color(0xFF0D0E12)
-private val CardSurface = Color(0xFF13161C)
-private val InnerBadgeSurface = Color(0xFF1B1F28)
-private val PillHairline = Color.White.copy(alpha = 0.12f)
-private val DragHandleTint = Color.White.copy(alpha = 0.18f)
+private val PillSurface = Color(0xFF0B0B0E)
+private val SheetBackground = Color(0xF00B0B0E) // #0B0B0E traslúcido sobre #000000
+private val CardSurface = Color(0xFF121217)
+private val InnerBadgeSurface = Color(0xFF17171E)
+private val PillHairline = Color.White.copy(alpha = 0.10f)
+private val DragHandleTint = Color.White.copy(alpha = 0.20f)
 
 /**
- * Píldora flotante minimalista "Viernes AI" (36.dp de altura visual dentro de área táctil
- * accesible) anclada limpiamente sobre el Mini-Player en Biblioteca, Sonido y Viernes.
+ * Píldora flotante minimalista "Viernes AI" (#0B0B0E) anclada limpiamente sobre el Mini-Player.
+ * Muestra la onda de voz minimalista en vivo cuando Viernes AI está procesando.
  */
 @Composable
 fun ViernesAiFloatingPill(
   isProcessing: Boolean,
   onClick: () -> Unit,
+  geminiDiagnostics: GeminiDiagnostics = GeminiDiagnostics(),
+  staticVisualMode: Boolean = false,
   modifier: Modifier = Modifier,
 ) {
   val pillShape = RoundedCornerShape(50)
+  val pillSpec =
+    remember(isProcessing, geminiDiagnostics) {
+      resolveViernesLatencyVisualSpec(
+        isProcessing = isProcessing,
+        elapsedMs = 0L,
+        diagnostics = geminiDiagnostics,
+      )
+    }
+
   Box(
     modifier =
       modifier
@@ -127,29 +148,35 @@ fun ViernesAiFloatingPill(
       modifier =
         Modifier.height(36.dp)
           .clip(pillShape)
-          .background(PillSurface)
-          .border(0.75.dp, PillHairline, pillShape)
-          .obsidianContourShimmer(cornerRadius = 18.dp, intensity = 0.95f)
+          .background(PillSurface.copy(alpha = 0.94f))
+          .border(0.75.dp, GeminiBlueBorder, pillShape)
+          .obsidianContourShimmer(
+            cornerRadius = 18.dp,
+            intensity = if (staticVisualMode) 0f else 0.85f,
+            enabled = !staticVisualMode,
+          )
           .padding(horizontal = 13.dp),
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.spacedBy(7.dp),
     ) {
       if (isProcessing) {
-        CircularProgressIndicator(
-          color = RoseQuartz,
-          strokeWidth = 1.6.dp,
-          modifier = Modifier.size(13.dp),
+        ViernesVoiceWaveIndicator(
+          spec = pillSpec,
+          active = true,
+          staticVisualMode = staticVisualMode,
+          width = 20.dp,
+          height = 14.dp,
         )
       } else {
         Icon(
           imageVector = Icons.Rounded.AutoAwesome,
           contentDescription = null,
-          tint = RoseQuartz,
+          tint = GeminiBlueLight,
           modifier = Modifier.size(15.dp),
         )
       }
       Text(
-        text = "Viernes AI",
+        text = if (isProcessing) "Viernes…" else "Viernes AI",
         fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.Medium,
         fontSize = 12.5.sp,
@@ -162,8 +189,13 @@ fun ViernesAiFloatingPill(
 }
 
 /**
- * Hoja modal compacta de comando "Viernes AI" (#0D0E12) con entrada por texto, dictado por voz
- * nativo (RecognizerIntent), 3 chips de acción inmediata y tarjeta de confirmación de herramientas.
+ * Overlay conversacional tipo "Dynamic Pill" / Bottom Sheet oscuro traslúcido (`#0B0B0E`)
+ * que se despliega suavemente sobre el reproductor o la pantalla activa sin navegación completa.
+ *
+ * Incluye:
+ * - Latency Masking honesto conectado a [GeminiDiagnostics] con onda de voz minimalista.
+ * - 3 chips de acción contextual dinámicos debajo del campo de voz/texto.
+ * - Carril local instantáneo de 0 tokens y tarjeta de confirmación de herramientas.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -174,10 +206,47 @@ fun ViernesAiCommandSheet(
   onSubmitCommand: (String) -> Unit,
   onOpenSettings: () -> Unit,
   onDismiss: () -> Unit,
+  geminiDiagnostics: GeminiDiagnostics = GeminiDiagnostics(),
+  dspSettings: DspSettings = DspSettings(),
+  eqPresets: List<EqPreset> = emptyList(),
+  staticVisualMode: Boolean = false,
 ) {
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+  val haptic = LocalHapticFeedback.current
   var promptText by remember { mutableStateOf("") }
   var voiceError by remember { mutableStateOf<String?>(null) }
+  var processingElapsedMs by remember { mutableLongStateOf(0L) }
+
+  // Reloj ligero activo SOLO mientras se espera respuesta de Gemini (0 consumo en reposo)
+  LaunchedEffect(aiState.isProcessing) {
+    if (!aiState.isProcessing) {
+      processingElapsedMs = 0L
+      return@LaunchedEffect
+    }
+    val startMs = System.currentTimeMillis()
+    while (aiState.isProcessing) {
+      processingElapsedMs = (System.currentTimeMillis() - startMs).coerceAtLeast(0L)
+      delay(250L)
+    }
+  }
+
+  val latencySpec =
+    remember(aiState.isProcessing, processingElapsedMs, geminiDiagnostics) {
+      resolveViernesLatencyVisualSpec(
+        isProcessing = aiState.isProcessing,
+        elapsedMs = processingElapsedMs,
+        diagnostics = geminiDiagnostics,
+      )
+    }
+
+  val contextualChips =
+    remember(currentTrack?.id, currentTrack?.genre, dspSettings.activePresetId, dspSettings.bassBoostEnabled, dspSettings.bassBoostStrength, dspSettings.spatialMode, dspSettings.bandLevelsMb, eqPresets) {
+      buildContextualViernesChips(
+        currentTrack = currentTrack,
+        dspSettings = dspSettings,
+        eqPresets = eqPresets,
+      )
+    }
 
   val voiceLauncher =
     rememberLauncherForActivityResult(
@@ -199,6 +268,7 @@ fun ViernesAiCommandSheet(
     }
 
   fun launchVoiceDictation() {
+    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
     voiceError = null
     val intent =
       Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
@@ -220,12 +290,13 @@ fun ViernesAiCommandSheet(
     promptText = ""
   }
 
-  val sheetShape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp)
+  val sheetShape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
 
   ModalBottomSheet(
     onDismissRequest = onDismiss,
     sheetState = sheetState,
     containerColor = SheetBackground,
+    scrimColor = MonolithBlack.copy(alpha = 0.62f),
     contentColor = InkPrimary,
     shape = sheetShape,
     dragHandle = null,
@@ -233,20 +304,21 @@ fun ViernesAiCommandSheet(
     Column(
       modifier =
         Modifier.fillMaxWidth()
-          .border(width = 0.75.dp, color = MonolithHairline, shape = sheetShape)
+          .border(width = 0.5.dp, color = MonolithHairline, shape = sheetShape)
           .navigationBarsPadding()
           .imePadding()
-          .verticalScroll(rememberScrollState()),
+          .verticalScroll(rememberScrollState())
+          .testTag("viernes_ai_overlay_sheet"),
     ) {
       // Manija superior minimalista
       Box(
-        modifier = Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 6.dp),
+        modifier = Modifier.fillMaxWidth().padding(top = 11.dp, bottom = 5.dp),
         contentAlignment = Alignment.Center,
       ) {
         Box(
           modifier =
-            Modifier.width(32.dp)
-              .height(4.dp)
+            Modifier.width(34.dp)
+              .height(3.5.dp)
               .clip(RoundedCornerShape(50))
               .background(DragHandleTint)
         )
@@ -257,9 +329,9 @@ fun ViernesAiCommandSheet(
           Modifier.fillMaxWidth()
             .padding(horizontal = 20.dp)
             .padding(top = 6.dp, bottom = 22.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        verticalArrangement = Arrangement.spacedBy(13.dp),
       ) {
-        // Encabezado de Viernes AI + acceso directo a Ajustes
+        // Encabezado Dynamic Pill: Onda de voz viva + Nombre + Badge de modelo honesto + Ajustes
         Row(
           modifier = Modifier.fillMaxWidth(),
           verticalAlignment = Alignment.CenterVertically,
@@ -267,10 +339,17 @@ fun ViernesAiCommandSheet(
         ) {
           Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(9.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
             modifier = Modifier.weight(1f),
           ) {
-            RoseQuartzLiveDot(dotSize = 6.dp, haloSize = 14.dp)
+            ViernesVoiceWaveIndicator(
+              spec = latencySpec,
+              active = aiState.isProcessing,
+              staticVisualMode = staticVisualMode,
+              width = 26.dp,
+              height = 18.dp,
+              modifier = Modifier.testTag("viernes_latency_voice_wave"),
+            )
             Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
               Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -290,10 +369,11 @@ fun ViernesAiCommandSheet(
                     Modifier.clip(RoundedCornerShape(50))
                       .background(InnerBadgeSurface)
                       .border(0.5.dp, MonolithHairline, RoundedCornerShape(50))
-                      .padding(horizontal = 7.dp, vertical = 2.dp),
+                      .padding(horizontal = 7.dp, vertical = 2.dp)
+                      .testTag("viernes_model_status_badge"),
                 ) {
                   Text(
-                    text = "Hydrogen · Low",
+                    text = latencySpec.modelBadge,
                     fontFamily = FontFamily.SansSerif,
                     fontWeight = FontWeight.Medium,
                     fontSize = 10.sp,
@@ -304,7 +384,9 @@ fun ViernesAiCommandSheet(
               }
               Text(
                 text =
-                  if (currentTrack != null) {
+                  if (aiState.isProcessing) {
+                    latencySpec.statusLabel
+                  } else if (currentTrack != null) {
                     "Activo: ${currentTrack.title} · ${currentTrack.genre}"
                   } else {
                     "Asistente acústico de 10 bandas y DJ híbrido"
@@ -314,6 +396,7 @@ fun ViernesAiCommandSheet(
                 color = InkMuted,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.testTag("viernes_latency_status_text"),
               )
             }
           }
@@ -327,28 +410,28 @@ fun ViernesAiCommandSheet(
               modifier =
                 Modifier.size(34.dp)
                   .clip(CircleShape)
-                  .background(PillSurface)
-                  .border(0.75.dp, PillHairline, CircleShape),
+                  .background(CardSurface)
+                  .border(0.5.dp, PillHairline, CircleShape),
               contentAlignment = Alignment.Center,
             ) {
               Icon(
                 imageVector = Icons.Outlined.Key,
                 contentDescription = "Configurar Gemini API Key en Ajustes",
-                tint = if (geminiKeyStatus.isConfigured) TitaniumAccent else RoseQuartz,
+                tint = if (geminiKeyStatus.isConfigured) TitaniumAccent else GeminiBlueLight,
                 modifier = Modifier.size(16.dp),
               )
             }
           }
         }
 
-        // Campo de comando rápido + dictado por voz nativo + botón enviar (siempre activo para carril local 0 tokens)
-        val inputShape = RoundedCornerShape(16.dp)
+        // Campo de comando rápido + dictado por voz nativo + botón enviar
+        val inputShape = RoundedCornerShape(18.dp)
         Row(
           modifier =
             Modifier.fillMaxWidth()
               .clip(inputShape)
               .background(CardSurface)
-              .border(0.75.dp, MonolithHairline, inputShape)
+              .border(0.5.dp, MonolithHairline, inputShape)
               .padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
           verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -357,9 +440,9 @@ fun ViernesAiCommandSheet(
               Text(
                 text =
                   if (geminiKeyStatus.isConfigured) {
-                    "Pide un género al instante o ajusta las 10 bandas..."
+                    "Habla o escribe a Viernes AI…"
                   } else {
-                    "Pide Beliconas, Salsa, Cumbia, Sonidera, Baladas o Modo DJ..."
+                    "Pide Beliconas, Salsa, Cumbia, Sonidera, Baladas o Modo DJ…"
                   },
                 fontFamily = FontFamily.SansSerif,
                 fontSize = 13.5.sp,
@@ -378,7 +461,7 @@ fun ViernesAiCommandSheet(
                   fontSize = 14.sp,
                   color = InkPrimary,
                 ),
-              cursorBrush = SolidColor(RoseQuartz),
+              cursorBrush = SolidColor(GeminiBlueLight),
               maxLines = 3,
               keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
               keyboardActions = KeyboardActions(onSend = { sendCurrentPrompt() }),
@@ -434,6 +517,31 @@ fun ViernesAiCommandSheet(
           )
         }
 
+        // Chips de acción contextual dinámicos (debajo del campo de voz/texto)
+        Row(
+          modifier =
+            Modifier.fillMaxWidth()
+              .horizontalScroll(rememberScrollState())
+              .testTag("viernes_contextual_chips_row"),
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          contextualChips.forEachIndexed { idx, chip ->
+            val chipIcon =
+              when (idx) {
+                0 -> Icons.Outlined.Tune
+                1 -> Icons.Rounded.Waves
+                else -> Icons.Outlined.GraphicEq
+              }
+            QuickAiActionChip(
+              icon = chipIcon,
+              label = chip.label,
+              enabled = !aiState.isProcessing,
+              tag = "viernes_contextual_chip_${chip.id}",
+              onClick = { onSubmitCommand(chip.prompt) },
+            )
+          }
+        }
+
         // Carril Local Instantáneo (0 tokens / 0 llamadas a Gemini / sin API key)
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
           Text(
@@ -461,52 +569,7 @@ fun ViernesAiCommandSheet(
           }
         }
 
-        // Chips avanzados de Gemini AI (calibración acústica / sesiones híbridas)
-        if (geminiKeyStatus.isConfigured) {
-          Row(
-            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-          ) {
-            val activeGenreHint =
-              currentTrack?.let { "${it.genre} (${it.title} de ${it.artist})" } ?: "electrónica moderna"
-
-            QuickAiActionChip(
-              icon = Icons.Outlined.Tune,
-              label = "Calibrar 10 bandas al género",
-              enabled = !aiState.isProcessing,
-              tag = "viernes_chip_calibrate_eq",
-              onClick = {
-                onSubmitCommand(
-                  "Calibra las 10 bandas del ecualizador para optimizar el género $activeGenreHint, ajustando Sub-Bass y THX 360 según corresponda."
-                )
-              },
-            )
-            QuickAiActionChip(
-              icon = Icons.Rounded.Waves,
-              label = "Buscar en Audius por ambiente",
-              enabled = !aiState.isProcessing,
-              tag = "viernes_chip_audius_mood",
-              onClick = {
-                onSubmitCommand(
-                  "Busca en Audius música envolvente de ambiente nocturno moderno con excelente producción y reproduce la primera pista."
-                )
-              },
-            )
-            QuickAiActionChip(
-              icon = Icons.Outlined.LibraryMusic,
-              label = "Mezcla Local + Stream",
-              enabled = !aiState.isProcessing,
-              tag = "viernes_chip_hybrid_mix",
-              onClick = {
-                onSubmitCommand(
-                  "Crea una sesión híbrida fluida combinando pistas de mi biblioteca local con resultados frescos de Audius que mantengan un mismo ambiente."
-                )
-              },
-            )
-          }
-        }
-
-        // Estado de procesamiento en curso
+        // Estado de procesamiento con Latency Masking honesto (onda de voz + cadencia adaptable)
         AnimatedVisibility(
           visible = aiState.isProcessing,
           enter = fadeIn(),
@@ -518,19 +581,25 @@ fun ViernesAiCommandSheet(
               Modifier.fillMaxWidth()
                 .clip(loadingShape)
                 .background(CardSurface)
-                .border(0.75.dp, MonolithHairline, loadingShape)
-                .padding(horizontal = 14.dp, vertical = 14.dp),
+                .border(0.5.dp, MonolithHairline, loadingShape)
+                .padding(horizontal = 14.dp, vertical = 13.dp)
+                .testTag("viernes_latency_masking_card"),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
           ) {
-            CircularProgressIndicator(
-              color = RoseQuartz,
-              strokeWidth = 2.dp,
-              modifier = Modifier.size(18.dp),
+            ViernesVoiceWaveIndicator(
+              spec = latencySpec,
+              active = true,
+              staticVisualMode = staticVisualMode,
+              width = 28.dp,
+              height = 20.dp,
             )
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Column(
+              modifier = Modifier.weight(1f),
+              verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
               Text(
-                text = "Viernes AI está procesando...",
+                text = latencySpec.statusLabel,
                 fontFamily = FontFamily.SansSerif,
                 fontWeight = FontWeight.Medium,
                 fontSize = 13.sp,
@@ -550,21 +619,22 @@ fun ViernesAiCommandSheet(
           }
         }
 
-        // Tarjeta de error limpio con acceso a Ajustes cuando aplique (401/403/clave)
-        if (!aiState.isProcessing && aiState.errorMessage != null) {
+        // Tarjeta de aviso discreto (sanitizada sin errores técnicos crudos)
+        val sanitizedError = sanitizeViernesErrorMessage(aiState.errorMessage)
+        if (!aiState.isProcessing && sanitizedError != null) {
           val errorShape = RoundedCornerShape(16.dp)
           Column(
             modifier =
               Modifier.fillMaxWidth()
                 .clip(errorShape)
                 .background(CardSurface)
-                .border(0.75.dp, MonolithError.copy(alpha = 0.45f), errorShape)
+                .border(0.5.dp, MonolithError.copy(alpha = 0.42f), errorShape)
                 .padding(14.dp)
                 .testTag("viernes_ai_error_card"),
             verticalArrangement = Arrangement.spacedBy(10.dp),
           ) {
             Text(
-              text = aiState.errorMessage,
+              text = sanitizedError,
               fontFamily = FontFamily.SansSerif,
               fontSize = 12.5.sp,
               lineHeight = 17.sp,
@@ -635,13 +705,13 @@ private fun MissingGeminiKeyCard(onOpenSettings: () -> Unit) {
           Modifier.size(36.dp)
             .clip(CircleShape)
             .background(InnerBadgeSurface)
-            .border(0.75.dp, RoseQuartz.copy(alpha = 0.28f), CircleShape),
+            .border(0.75.dp, GeminiBlueLight.copy(alpha = 0.28f), CircleShape),
         contentAlignment = Alignment.Center,
       ) {
         Icon(
           imageVector = Icons.Outlined.Key,
           contentDescription = null,
-          tint = RoseQuartz,
+          tint = GeminiBlueLight,
           modifier = Modifier.size(18.dp),
         )
       }
@@ -723,7 +793,7 @@ private fun QuickAiActionChip(
     Icon(
       imageVector = icon,
       contentDescription = null,
-      tint = RoseQuartz,
+      tint = GeminiBlueLight,
       modifier = Modifier.size(14.dp),
     )
     Text(
@@ -784,7 +854,7 @@ private fun ViernesConfirmationCard(
                 Icon(
                   imageVector = Icons.Outlined.GraphicEq,
                   contentDescription = null,
-                  tint = RoseQuartz,
+                  tint = GeminiBlueLight,
                   modifier = Modifier.size(15.dp),
                 )
                 Text(
@@ -918,7 +988,7 @@ private fun MiniTechPill(label: String) {
     modifier =
       Modifier.clip(RoundedCornerShape(50))
         .background(InnerBadgeSurface)
-        .border(0.5.dp, RoseQuartz.copy(alpha = 0.28f), RoundedCornerShape(50))
+        .border(0.5.dp, GeminiBlueLight.copy(alpha = 0.28f), RoundedCornerShape(50))
         .padding(horizontal = 7.dp, vertical = 2.dp),
   ) {
     Text(
@@ -926,7 +996,7 @@ private fun MiniTechPill(label: String) {
       fontFamily = FontFamily.SansSerif,
       fontWeight = FontWeight.Medium,
       fontSize = 10.sp,
-      color = RoseQuartz,
+      color = GeminiBlueLight,
       maxLines = 1,
     )
   }

@@ -19,7 +19,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
       CustomEqPresetEntity::class,
       SavedStreamingTrackEntity::class,
     ],
-  version = 2,
+  version = 3,
   exportSchema = false,
 )
 abstract class ProMusicDatabase : RoomDatabase() {
@@ -51,6 +51,13 @@ abstract class ProMusicDatabase : RoomDatabase() {
         }
       }
 
+    private val MIGRATION_2_3 =
+      object : Migration(2, 3) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+          db.execSQL("ALTER TABLE `track_tag_overrides` ADD COLUMN `customArtworkUri` TEXT")
+        }
+      }
+
     fun getInstance(context: Context): ProMusicDatabase {
       return instance
         ?: synchronized(this) {
@@ -60,7 +67,7 @@ abstract class ProMusicDatabase : RoomDatabase() {
                 ProMusicDatabase::class.java,
                 "promusic_local.db",
               )
-              .addMigrations(MIGRATION_1_2)
+              .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
               .fallbackToDestructiveMigration()
               .build()
               .also { instance = it }

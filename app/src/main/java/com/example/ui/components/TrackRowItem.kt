@@ -41,16 +41,16 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.model.Track
 import com.example.model.TrackSource
+import com.example.ui.theme.GeminiBlueLight
 import com.example.ui.theme.InkPrimary
 import com.example.ui.theme.InkSecondary
 import com.example.ui.theme.InkTertiary
 import com.example.ui.theme.IvoryAccent
 import com.example.ui.theme.MonolithDivider
 import com.example.ui.theme.MonolithSurfaceActive
-import com.example.ui.theme.RoseQuartz
 
 /**
- * Fila de canción limpia Obsidian Monolith sin jerga técnica ni bordes ruidosos.
+ * Fila de canción limpia Obsidian Hi-Fi sin jerga técnica ni bordes ruidosos.
  */
 @Composable
 fun TrackRowItem(
@@ -99,7 +99,7 @@ fun TrackRowItem(
           text = track.title,
           style = MaterialTheme.typography.titleMedium,
           fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Medium,
-          color = InkPrimary,
+          color = if (isActive) GeminiBlueLight else InkPrimary,
           maxLines = 1,
           overflow = TextOverflow.Ellipsis,
         )
@@ -129,7 +129,7 @@ fun TrackRowItem(
             if (track.isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
           contentDescription =
             if (track.isFavorite) "Quitar de favoritos" else "Agregar a favoritos",
-          tint = if (track.isFavorite) RoseQuartz else InkTertiary,
+          tint = if (track.isFavorite) GeminiBlueLight else InkTertiary,
           modifier = Modifier.size(19.dp),
         )
       }

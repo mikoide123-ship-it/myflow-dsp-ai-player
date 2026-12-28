@@ -1,5 +1,9 @@
 package com.example.ui.screens
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
@@ -46,6 +50,7 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Lyrics
 import androidx.compose.material.icons.filled.MoreVert
@@ -82,7 +87,9 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -97,13 +104,14 @@ import com.example.model.ViernesMood
 import com.example.ui.ProMusicUiState
 import com.example.ui.components.AddToPlaylistDialog
 import com.example.ui.components.AudioQualityBottomSheet
+import com.example.ui.components.GeminiLiveDot
+import com.example.ui.components.HiFi3DDialStage
 import com.example.ui.components.LyricsBottomSheet
 import com.example.ui.components.MyFlowEdgeSidePanel
 import com.example.ui.components.NanoBananaAmbientLayer
 import com.example.ui.components.NanoBananaAssetSlotRegistry
 import com.example.ui.components.QueueBottomSheet
 import com.example.ui.components.ReactiveWaveVisualizer
-import com.example.ui.components.RoseQuartzLiveDot
 import com.example.ui.components.SleepTimerDialog
 import com.example.ui.components.SyncedLyricsView
 import com.example.ui.components.TagEditorDialog
@@ -114,8 +122,14 @@ import com.example.ui.components.VolumeGestureHudState
 import com.example.ui.components.formatDurationMs
 import com.example.ui.components.nowPlayingStageGestures
 import com.example.ui.components.obsidianContourShimmer
+import com.example.ui.components.rememberAdaptiveTrackPalette
 import com.example.ui.components.rememberAudioReactiveSignal
 import com.example.ui.components.resolveMonolithCoverStyle
+import com.example.ui.theme.GeminiBlue
+import com.example.ui.theme.GeminiBlueBorder
+import com.example.ui.theme.GeminiBlueBorderSubtle
+import com.example.ui.theme.GeminiBlueGlow
+import com.example.ui.theme.GeminiBlueLight
 import com.example.ui.theme.InkDockIcon
 import com.example.ui.theme.InkNavInactive
 import com.example.ui.theme.InkPrimary
@@ -123,16 +137,17 @@ import com.example.ui.theme.InkSecondary
 import com.example.ui.theme.InkSectionLabel
 import com.example.ui.theme.IvoryAccent
 import com.example.ui.theme.MonolithBlack
-import com.example.ui.theme.MonolithDockSurface
 import com.example.ui.theme.MonolithHairline
 import com.example.ui.theme.MonolithSurfaceActive
+import com.example.ui.theme.ObsidianGlassSurface
 import com.example.ui.theme.PlayerTimerStyle
-import com.example.ui.theme.RoseQuartz
 import com.example.ui.theme.TitaniumAccent
+import java.util.Locale
 import kotlinx.coroutines.delay
 
 private enum class NowPlayingViewMode {
   COVER,
+  DIAL,
   LYRICS,
 }
 
@@ -160,15 +175,30 @@ fun NowPlayingScreen(
   onOpenViernes: () -> Unit,
   onOpenPlaylists: () -> Unit = onCollapse,
   onOpenSettings: () -> Unit = {},
+  onOpenViernesAiOverlay: (() -> Unit)? = null,
+  onUpdateTrackArtwork: (Track, Uri) -> Unit = { _, _ -> },
+  onClearTrackArtwork: (Track) -> Unit = {},
+  onSetDspEnabled: (Boolean) -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
+  val haptic = LocalHapticFeedback.current
   val track = uiState.playback.currentTrack ?: uiState.tracks.firstOrNull()
   val staticVisualMode = uiState.staticVisualMode
   val dynamicVisualsActive = !staticVisualMode && uiState.playback.isPlaying
   val coverStyle = resolveMonolithCoverStyle(track)
+  val adaptivePalette by rememberAdaptiveTrackPalette(track)
   val nanoBananaAssets = remember(coverStyle) { NanoBananaAssetSlotRegistry.resolve(coverStyle) }
 
-  var viewMode by remember { mutableStateOf(NowPlayingViewMode.COVER) }
+  val artworkPickerLauncher =
+    rememberLauncherForActivityResult(
+      contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+      if (uri != null && track != null) {
+        onUpdateTrackArtwork(track, uri)
+      }
+    }
+
+  var viewMode by remember { mutableStateOf(NowPlayingViewMode.DIAL) }
   var optionsMenuExpanded by remember { mutableStateOf(false) }
 
   var showQualitySheet by remember { mutableStateOf(false) }
@@ -219,36 +249,25 @@ fun NowPlayingScreen(
     )
 
   // Brochas pre-asignadas para halos de portada y borde (cero asignaciones por frame)
-  val titaniumHaloBrush =
-    remember {
+  val adaptiveCoverHaloBrush =
+    remember(adaptivePalette.cacheKey) {
       Brush.radialGradient(
         colorStops =
           arrayOf(
-            0.0f to TitaniumAccent,
-            0.50f to TitaniumAccent.copy(alpha = 0.56f),
-            0.78f to TitaniumAccent.copy(alpha = 0.16f),
-            1.0f to Color.Transparent,
-          )
-      )
-    }
-  val roseQuartzMicroHaloBrush =
-    remember {
-      Brush.radialGradient(
-        colorStops =
-          arrayOf(
-            0.0f to RoseQuartz,
-            0.58f to RoseQuartz.copy(alpha = 0.50f),
+            0.0f to adaptivePalette.secondary.copy(alpha = 0.55f),
+            0.52f to adaptivePalette.primary.copy(alpha = 0.25f),
+            0.80f to TitaniumAccent.copy(alpha = 0.12f),
             1.0f to Color.Transparent,
           )
       )
     }
   val coverRimBorderBrush =
     remember {
-      Brush.verticalGradient(listOf(IvoryAccent, TitaniumAccent.copy(alpha = 0.72f)))
+      Brush.verticalGradient(listOf(GeminiBlueLight.copy(alpha = 0.72f), TitaniumAccent.copy(alpha = 0.45f)))
     }
   val badgeDotHaloBrush =
     remember {
-      Brush.radialGradient(colors = listOf(RoseQuartz.copy(alpha = 0.18f), Color.Transparent))
+      Brush.radialGradient(colors = listOf(GeminiBlue.copy(alpha = 0.24f), Color.Transparent))
     }
 
   // Compresión táctil del botón central Play/Pause
@@ -264,6 +283,8 @@ fun NowPlayingScreen(
   val totalDuration = uiState.playback.durationMs.coerceAtLeast(1L)
   val currentPos = if (isDraggingSlider) dragPositionMs.toLong() else uiState.playback.positionMs
   val isLiveStream = track?.source == TrackSource.STREAM
+  val progressFraction =
+    if (isLiveStream) 1f else (currentPos.toFloat() / totalDuration.toFloat()).coerceIn(0f, 1f)
 
   val isSoundCustomActive =
     uiState.dspSettings.dspEnabled &&
@@ -281,14 +302,51 @@ fun NowPlayingScreen(
       else -> "Flat"
     }
 
+  val artistAndAlbum =
+    when {
+      track == null -> "MyFlow"
+      !isLiveStream && track.album.isNotBlank() -> "${track.artist} · ${track.album}"
+      else -> track.artist
+    }
+
+  val techBadgeLabel =
+    buildString {
+      if (isLiveStream) {
+        append("En vivo")
+      } else {
+        val fmt = track?.formatLabel?.takeIf { it.isNotBlank() } ?: activeProfileName
+        append(fmt)
+        val srKhz =
+          when {
+            dspTelemetry.sampleRateHz > 0 -> dspTelemetry.sampleRateHz / 1000
+            (track?.sampleRateHz ?: 0) > 0 -> (track?.sampleRateHz ?: 0) / 1000
+            else -> 0
+          }
+        if (srKhz > 0) append(" · $srKhz kHz")
+      }
+      if (uiState.dspSettings.dspEnabled && uiState.dspSettings.spatialSurroundEnabled) {
+        append(" · ${uiState.dspSettings.spatialMode.label}")
+      }
+    }
+
+  val dspStatusLine =
+    if (!uiState.dspSettings.dspEnabled) {
+      "DSP en Bypass · Directo"
+    } else {
+      val preAmp = String.format(Locale.US, "%.1f", uiState.dspSettings.preAmpDb)
+      val limiter = if (dspTelemetry.isLimiterActive) "Limitando" else "Soft-Knee OK"
+      "Pre-Amp $preAmp dB · $limiter"
+    }
+
   Box(modifier = modifier.fillMaxSize().background(MonolithBlack)) {
-    // Capa 3D local estilo Nano Banana (iluminación/humo sutil sobre #000000) con modo Estático/Dinámico
+    // Malla 3D "Ola" desacoplada + humo volumétrico local con modo Estático/Dinámico y color adaptativo
     NanoBananaAmbientLayer(
       coverStyle = coverStyle,
       isPlaying = uiState.playback.isPlaying,
       staticVisualMode = staticVisualMode,
       reactiveSignal = reactiveSignal,
       assets = nanoBananaAssets,
+      adaptivePalette = adaptivePalette,
       modifier = Modifier.fillMaxSize(),
     )
 
@@ -304,21 +362,30 @@ fun NowPlayingScreen(
         modifier = Modifier.widthIn(max = 500.dp).fillMaxSize(),
         horizontalAlignment = Alignment.CenterHorizontally,
       ) {
-        // 1. ENCABEZADO MINIMALISTA
+        // 1. ENCABEZADO MINIMALISTA HI-FI
         Row(
-          modifier = Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 6.dp),
+          modifier = Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 4.dp),
           verticalAlignment = Alignment.CenterVertically,
         ) {
           IconButton(
             onClick = onCollapse,
             modifier = Modifier.minimumInteractiveComponentSize().testTag("player_collapse_button"),
           ) {
-            Icon(
-              imageVector = Icons.Filled.KeyboardArrowDown,
-              contentDescription = "Colapsar reproductor",
-              tint = InkPrimary,
-              modifier = Modifier.size(28.dp),
-            )
+            Box(
+              modifier =
+                Modifier.size(34.dp)
+                  .clip(CircleShape)
+                  .background(ObsidianGlassSurface.copy(alpha = 0.82f))
+                  .border(0.75.dp, GeminiBlueBorderSubtle, CircleShape),
+              contentAlignment = Alignment.Center,
+            ) {
+              Icon(
+                imageVector = Icons.Filled.KeyboardArrowDown,
+                contentDescription = "Colapsar reproductor",
+                tint = InkPrimary,
+                modifier = Modifier.size(22.dp),
+              )
+            }
           }
 
           Column(
@@ -346,52 +413,34 @@ fun NowPlayingScreen(
             )
           }
 
-          // Selector píldora (Portada | Letras) + Menú de opciones
-          Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
-          ) {
-            Row(
+          Box {
+            IconButton(
+              onClick = { optionsMenuExpanded = true },
               modifier =
-                Modifier.clip(RoundedCornerShape(50))
-                  .background(MonolithDockSurface)
-                  .border(0.75.dp, MonolithHairline, RoundedCornerShape(50))
-                  .padding(2.dp),
-              verticalAlignment = Alignment.CenterVertically,
+                Modifier.minimumInteractiveComponentSize().testTag("player_options_button"),
             ) {
-              TopViewPillOption(
-                label = "Portada",
-                selected = viewMode == NowPlayingViewMode.COVER,
-                onClick = { viewMode = NowPlayingViewMode.COVER },
-                testTag = "pill_mode_cover",
-              )
-              TopViewPillOption(
-                label = "Letras",
-                selected = viewMode == NowPlayingViewMode.LYRICS,
-                onClick = { viewMode = NowPlayingViewMode.LYRICS },
-                testTag = "pill_mode_lyrics",
-              )
-            }
-
-            Box {
-              IconButton(
-                onClick = { optionsMenuExpanded = true },
+              Box(
                 modifier =
-                  Modifier.minimumInteractiveComponentSize().testTag("player_options_button"),
+                  Modifier.size(34.dp)
+                    .clip(CircleShape)
+                    .background(ObsidianGlassSurface.copy(alpha = 0.82f))
+                    .border(0.75.dp, GeminiBlueBorderSubtle, CircleShape),
+                contentAlignment = Alignment.Center,
               ) {
                 Icon(
                   imageVector = Icons.Filled.MoreVert,
                   contentDescription = "Más opciones",
                   tint = InkPrimary,
-                  modifier = Modifier.size(22.dp),
+                  modifier = Modifier.size(19.dp),
                 )
               }
+            }
 
-              DropdownMenu(
-                expanded = optionsMenuExpanded,
-                onDismissRequest = { optionsMenuExpanded = false },
-                containerColor = MonolithSurfaceActive,
-              ) {
+            DropdownMenu(
+              expanded = optionsMenuExpanded,
+              onDismissRequest = { optionsMenuExpanded = false },
+              containerColor = MonolithSurfaceActive,
+            ) {
                 val sleepSec = uiState.playback.sleepTimerRemainingSec
                 DropdownMenuItem(
                   text = {
@@ -416,6 +465,19 @@ fun NowPlayingScreen(
                   },
                 )
                 if (track != null) {
+                  DropdownMenuItem(
+                    text = { Text("Cambiar portada", color = InkPrimary) },
+                    leadingIcon = {
+                      Icon(Icons.Filled.Image, contentDescription = null, tint = GeminiBlueLight)
+                    },
+                    onClick = {
+                      optionsMenuExpanded = false
+                      artworkPickerLauncher.launch(
+                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                      )
+                    },
+                    modifier = Modifier.testTag("menu_change_artwork"),
+                  )
                   DropdownMenuItem(
                     text = { Text("Editar detalles", color = InkPrimary) },
                     leadingIcon = {
@@ -454,9 +516,43 @@ fun NowPlayingScreen(
               }
             }
           }
+
+        // 1b. Píldora segmentada centrada: Portada | Dial | Letras
+        Box(
+          modifier = Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 4.dp),
+          contentAlignment = Alignment.Center,
+        ) {
+          Row(
+            modifier =
+              Modifier.clip(RoundedCornerShape(50))
+                .background(ObsidianGlassSurface.copy(alpha = 0.86f))
+                .border(0.75.dp, MonolithHairline, RoundedCornerShape(50))
+                .padding(3.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+          ) {
+            TopViewPillOption(
+              label = "Portada",
+              selected = viewMode == NowPlayingViewMode.COVER,
+              onClick = { viewMode = NowPlayingViewMode.COVER },
+              testTag = "pill_mode_cover",
+            )
+            TopViewPillOption(
+              label = "Dial",
+              selected = viewMode == NowPlayingViewMode.DIAL,
+              onClick = { viewMode = NowPlayingViewMode.DIAL },
+              testTag = "pill_mode_dial",
+            )
+            TopViewPillOption(
+              label = "Letras",
+              selected = viewMode == NowPlayingViewMode.LYRICS,
+              onClick = { viewMode = NowPlayingViewMode.LYRICS },
+              testTag = "pill_mode_lyrics",
+            )
+          }
         }
 
-        // 2. ZONA CENTRAL ELÁSTICA — Portada + Onda Monocromática ↔ Letras Sincronizadas
+        // 2. ZONA CENTRAL ELÁSTICA — Dial Hi-Fi 3D ↔ Portada ↔ Letras Sincronizadas
         AnimatedContent(
           targetState = viewMode,
           transitionSpec = {
@@ -467,6 +563,38 @@ fun NowPlayingScreen(
           modifier = Modifier.fillMaxWidth().weight(1f),
         ) { mode ->
           when (mode) {
+            NowPlayingViewMode.DIAL -> {
+              Box(
+                modifier =
+                  Modifier.fillMaxSize()
+                    .nowPlayingStageGestures(
+                      invertHorizontalSwipe = uiState.invertHorizontalSwipe,
+                      enabled = true,
+                      onSkipNext = onSkipNext,
+                      onSkipPrevious = onSkipPrevious,
+                      onSwipeUpOpenQueue = { showQueueSheet = true },
+                      onSwipeDownOpenPlaylists = onOpenPlaylists,
+                      onVolumeHudChanged = { volumeHudState = it },
+                    )
+                    .testTag("now_playing_gesture_stage"),
+                contentAlignment = Alignment.Center,
+              ) {
+                HiFi3DDialStage(
+                  trackTitle = track?.title ?: "Selecciona una pista",
+                  artistAlbumLabel = artistAndAlbum,
+                  techBadgeLabel = techBadgeLabel,
+                  dspStatusLine = dspStatusLine,
+                  progress = progressFraction,
+                  isPlaying = uiState.playback.isPlaying,
+                  staticVisualMode = staticVisualMode,
+                  adaptivePalette = adaptivePalette,
+                  reactiveSignal = reactiveSignal,
+                  onOpenQualitySheet = { showQualitySheet = true },
+                  modifier = Modifier.fillMaxWidth(0.98f),
+                )
+              }
+            }
+
             NowPlayingViewMode.COVER -> {
               Column(
                 modifier = Modifier.fillMaxSize().padding(vertical = 4.dp),
@@ -489,7 +617,7 @@ fun NowPlayingScreen(
                       .testTag("now_playing_gesture_stage"),
                   contentAlignment = Alignment.Center,
                 ) {
-                  // 1. Halo ambiental audiorítmico: plata titanio (#C4CCD6) + micro-tinte <= 2% RoseQuartz
+                  // Halo ambiental adaptativo suave derivado de la portada
                   Box(
                     modifier =
                       Modifier.fillMaxWidth(0.98f)
@@ -497,36 +625,18 @@ fun NowPlayingScreen(
                         .graphicsLayer {
                           val presence = reactiveSignal.presenceState.value
                           val energy = reactiveSignal.energyState.value
-                          alpha = (presence * (0.03f + 0.08f * energy)).coerceIn(0f, 0.11f)
+                          alpha = (presence * (0.08f + 0.14f * energy)).coerceIn(0f, 0.22f)
                           val haloScale = 0.98f + 0.07f * (presence * energy)
                           scaleX = haloScale
                           scaleY = haloScale
                         }
                         .background(
-                          brush = titaniumHaloBrush,
-                          shape = CircleShape,
-                        )
-                  )
-                  // Micro-tinte cálido translúcido RoseQuartz (estrictamente <= 2% solo en modo dinámico)
-                  Box(
-                    modifier =
-                      Modifier.fillMaxWidth(0.95f)
-                        .aspectRatio(1f, matchHeightConstraintsFirst = true)
-                        .graphicsLayer {
-                          val presence = reactiveSignal.presenceState.value
-                          val energy = reactiveSignal.energyState.value
-                          alpha = (presence * (0.010f + 0.010f * energy)).coerceIn(0f, 0.02f)
-                          val warmScale = 0.97f + 0.06f * (presence * energy)
-                          scaleX = warmScale
-                          scaleY = warmScale
-                        }
-                        .background(
-                          brush = roseQuartzMicroHaloBrush,
+                          brush = adaptiveCoverHaloBrush,
                           shape = CircleShape,
                         )
                   )
 
-                  // Portada cuadrada (aspectRatio 1f) con Rim Light reactivo + destello sutil al reproducir
+                  // Portada cuadrada (aspectRatio 1f) con Rim Light Azul Gemini
                   Box(
                     modifier =
                       Modifier.fillMaxWidth(0.86f)
@@ -573,6 +683,46 @@ fun NowPlayingScreen(
                             shape = RoundedCornerShape(20.dp),
                           )
                     )
+
+                    // 3. Acceso directo discreto para cambiar portada desde la galería del dispositivo
+                    if (track != null) {
+                      Row(
+                        modifier =
+                          Modifier.align(Alignment.BottomEnd)
+                            .padding(12.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(Color(0xB8090B10))
+                            .border(
+                              width = 0.75.dp,
+                              color = Color.White.copy(alpha = 0.22f),
+                              shape = RoundedCornerShape(50),
+                            )
+                            .clickable {
+                              artworkPickerLauncher.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                              )
+                            }
+                            .padding(horizontal = 11.dp, vertical = 6.dp)
+                            .testTag("now_playing_change_artwork_button"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                      ) {
+                        Icon(
+                          imageVector = Icons.Filled.Image,
+                          contentDescription = null,
+                          tint = GeminiBlueLight,
+                          modifier = Modifier.size(13.dp),
+                        )
+                        Text(
+                          text = "Cambiar portada",
+                          fontFamily = FontFamily.SansSerif,
+                          fontWeight = FontWeight.Medium,
+                          fontSize = 11.sp,
+                          color = InkPrimary,
+                          maxLines = 1,
+                        )
+                      }
+                    }
                   }
                 }
 
@@ -679,7 +829,7 @@ fun NowPlayingScreen(
                   else Icons.Filled.FavoriteBorder,
                 contentDescription =
                   if (track?.isFavorite == true) "Quitar de favoritos" else "Agregar a favoritos",
-                tint = if (track?.isFavorite == true) RoseQuartz else InkNavInactive,
+                tint = if (track?.isFavorite == true) GeminiBlueLight else InkNavInactive,
                 modifier = Modifier.size(25.dp),
               )
             }
@@ -687,16 +837,18 @@ fun NowPlayingScreen(
 
           Spacer(modifier = Modifier.height(8.dp))
 
-          // Píldora arquitectónica limpia que abre la hoja "Perfil de sonido"
+          // Píldora arquitectónica limpia ("Perfil de sonido") + comparador instantáneo A/B DSP vs Bypass
           Row(
             modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
           ) {
             Row(
               modifier =
-                Modifier.clip(RoundedCornerShape(8.dp))
-                  .background(MonolithDockSurface)
-                  .border(0.75.dp, MonolithHairline, RoundedCornerShape(8.dp))
+                Modifier.weight(1f, fill = false)
+                  .clip(RoundedCornerShape(8.dp))
+                  .background(ObsidianGlassSurface)
+                  .border(0.75.dp, GeminiBlueBorderSubtle, RoundedCornerShape(8.dp))
                   .clickable { showQualitySheet = true }
                   .padding(horizontal = 10.dp, vertical = 5.dp)
                   .testTag("player_ultrahd_badge"),
@@ -734,7 +886,7 @@ fun NowPlayingScreen(
                         alpha = (0.72f + 0.28f * pulse).coerceIn(0.72f, 1.0f)
                       }
                       .clip(CircleShape)
-                      .background(RoseQuartz)
+                      .background(GeminiBlueLight)
                 )
               }
               Text(
@@ -754,9 +906,39 @@ fun NowPlayingScreen(
                 overflow = TextOverflow.Ellipsis,
               )
             }
+
+            Spacer(modifier = Modifier.widthIn(min = 8.dp))
+
+            DspAbComparePill(
+              dspEnabled = uiState.dspSettings.dspEnabled,
+              spatialLabel =
+                if (uiState.dspSettings.spatialSurroundEnabled) uiState.dspSettings.spatialMode.label
+                else null,
+              onToggle = {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onSetDspEnabled(!uiState.dspSettings.dspEnabled)
+              },
+            )
           }
 
           Spacer(modifier = Modifier.height(10.dp))
+        } else {
+          Row(
+            modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            DspAbComparePill(
+              dspEnabled = uiState.dspSettings.dspEnabled,
+              spatialLabel =
+                if (uiState.dspSettings.spatialSurroundEnabled) uiState.dspSettings.spatialMode.label
+                else null,
+              onToggle = {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onSetDspEnabled(!uiState.dspSettings.dspEnabled)
+              },
+            )
+          }
         }
 
         // 4. SCRUBBER DE PRECISIÓN + CONTADOR MONOSPACE (único uso de Monospace en la app)
@@ -798,7 +980,7 @@ fun NowPlayingScreen(
 
         Spacer(modifier = Modifier.height(8.dp))
 
-        // 5. CONTROLES PRINCIPALES DE TRANSPORTE (Monocromáticos)
+        // 5. CONTROLES PRINCIPALES DE TRANSPORTE (Obsidian Hi-Fi + Azul Gemini)
         Row(
           modifier = Modifier.fillMaxWidth(),
           horizontalArrangement = Arrangement.SpaceBetween,
@@ -812,8 +994,8 @@ fun NowPlayingScreen(
               Icon(
                 imageVector = Icons.Filled.Shuffle,
                 contentDescription = "Modo aleatorio",
-                tint = if (uiState.playback.shuffleEnabled) InkPrimary else InkNavInactive,
-                modifier = Modifier.size(21.dp),
+                tint = if (uiState.playback.shuffleEnabled) GeminiBlueLight else InkNavInactive,
+                modifier = Modifier.size(20.dp),
               )
             }
             Box(
@@ -821,7 +1003,7 @@ fun NowPlayingScreen(
                 Modifier.size(4.dp)
                   .clip(CircleShape)
                   .background(
-                    if (uiState.playback.shuffleEnabled) IvoryAccent else Color.Transparent
+                    if (uiState.playback.shuffleEnabled) GeminiBlue else Color.Transparent
                   )
             )
           }
@@ -830,22 +1012,44 @@ fun NowPlayingScreen(
             onClick = onSkipPrevious,
             modifier = Modifier.minimumInteractiveComponentSize().testTag("prev_button"),
           ) {
-            Icon(
-              imageVector = Icons.Filled.SkipPrevious,
-              contentDescription = "Pista anterior",
-              tint = InkPrimary,
-              modifier = Modifier.size(34.dp),
-            )
+            Box(
+              modifier =
+                Modifier.size(42.dp)
+                  .clip(CircleShape)
+                  .background(ObsidianGlassSurface.copy(alpha = 0.86f))
+                  .border(0.75.dp, MonolithHairline, CircleShape),
+              contentAlignment = Alignment.Center,
+            ) {
+              Icon(
+                imageVector = Icons.Filled.SkipPrevious,
+                contentDescription = "Pista anterior",
+                tint = InkPrimary,
+                modifier = Modifier.size(24.dp),
+              )
+            }
           }
 
-          // Botón Play / Pause protagonista: círculo blanco marfil 68.dp
+          // Botón Play / Pause protagonista: disco oscuro Hi-Fi con aro luminoso Azul Gemini
+          val playRingColor =
+            if (uiState.playback.isPlaying) GeminiBlue else IvoryAccent.copy(alpha = 0.42f)
+          val playIconTint = if (uiState.playback.isPlaying) GeminiBlueLight else IvoryAccent
           Box(
             modifier =
-              Modifier.size(68.dp)
+              Modifier.size(66.dp)
                 .scale(playButtonScale)
-                .shadow(14.dp, CircleShape)
+                .shadow(
+                  elevation = if (uiState.playback.isPlaying) 18.dp else 8.dp,
+                  shape = CircleShape,
+                  ambientColor = if (uiState.playback.isPlaying) GeminiBlue else Color.Black,
+                  spotColor = if (uiState.playback.isPlaying) GeminiBlue else Color.Black,
+                )
                 .clip(CircleShape)
-                .background(Color.White)
+                .background(
+                  Brush.radialGradient(
+                    colors = listOf(Color(0xFF1A2233), ObsidianGlassSurface)
+                  )
+                )
+                .border(2.dp, playRingColor, CircleShape)
                 .clickable(
                   interactionSource = playInteractionSource,
                   indication = null,
@@ -858,8 +1062,8 @@ fun NowPlayingScreen(
               imageVector =
                 if (uiState.playback.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
               contentDescription = if (uiState.playback.isPlaying) "Pausar" else "Reproducir",
-              tint = MonolithBlack,
-              modifier = Modifier.size(34.dp),
+              tint = playIconTint,
+              modifier = Modifier.size(32.dp),
             )
           }
 
@@ -867,12 +1071,21 @@ fun NowPlayingScreen(
             onClick = onSkipNext,
             modifier = Modifier.minimumInteractiveComponentSize().testTag("next_button"),
           ) {
-            Icon(
-              imageVector = Icons.Filled.SkipNext,
-              contentDescription = "Siguiente pista",
-              tint = InkPrimary,
-              modifier = Modifier.size(34.dp),
-            )
+            Box(
+              modifier =
+                Modifier.size(42.dp)
+                  .clip(CircleShape)
+                  .background(ObsidianGlassSurface.copy(alpha = 0.86f))
+                  .border(0.75.dp, MonolithHairline, CircleShape),
+              contentAlignment = Alignment.Center,
+            ) {
+              Icon(
+                imageVector = Icons.Filled.SkipNext,
+                contentDescription = "Siguiente pista",
+                tint = InkPrimary,
+                modifier = Modifier.size(24.dp),
+              )
+            }
           }
 
           val repeatActive = uiState.playback.repeatMode != Player.REPEAT_MODE_OFF
@@ -886,32 +1099,57 @@ fun NowPlayingScreen(
                   if (uiState.playback.repeatMode == Player.REPEAT_MODE_ONE) Icons.Filled.RepeatOne
                   else Icons.Filled.Repeat,
                 contentDescription = "Modo repetir",
-                tint = if (repeatActive) InkPrimary else InkNavInactive,
-                modifier = Modifier.size(21.dp),
+                tint = if (repeatActive) GeminiBlueLight else InkNavInactive,
+                modifier = Modifier.size(20.dp),
               )
             }
             Box(
               modifier =
                 Modifier.size(4.dp)
                   .clip(CircleShape)
-                  .background(if (repeatActive) IvoryAccent else Color.Transparent)
+                  .background(if (repeatActive) GeminiBlue else Color.Transparent)
             )
+          }
+
+          if (viewMode != NowPlayingViewMode.COVER) {
+            IconButton(
+              onClick = {
+                track?.let {
+                  heartBounceTrigger = true
+                  onToggleFavorite(it)
+                }
+              },
+              modifier =
+                Modifier.minimumInteractiveComponentSize()
+                  .scale(heartScale)
+                  .testTag("player_fav_button"),
+            ) {
+              Icon(
+                imageVector =
+                  if (track?.isFavorite == true) Icons.Filled.Favorite
+                  else Icons.Filled.FavoriteBorder,
+                contentDescription =
+                  if (track?.isFavorite == true) "Quitar de favoritos" else "Agregar a favoritos",
+                tint = if (track?.isFavorite == true) GeminiBlueLight else InkNavInactive,
+                modifier = Modifier.size(20.dp),
+              )
+            }
           }
         }
 
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(10.dp))
 
-        // 6. DOCK INFERIOR FLOTANTE MATE (#111318, esquinas 22.dp, destello fino en el contorno)
+        // 6. DOCK INFERIOR FLOTANTE (#0B0B0E, esquinas 22.dp, destello fino en Azul Gemini)
         Row(
           modifier =
             Modifier.fillMaxWidth()
               .padding(bottom = 8.dp)
               .clip(RoundedCornerShape(22.dp))
-              .background(MonolithDockSurface)
-              .border(0.75.dp, MonolithHairline, RoundedCornerShape(22.dp))
+              .background(ObsidianGlassSurface.copy(alpha = 0.90f))
+              .border(0.75.dp, GeminiBlueBorderSubtle, RoundedCornerShape(22.dp))
               .obsidianContourShimmer(
                 cornerRadius = 22.dp,
-                intensity = if (dynamicVisualsActive) 1.0f else 0f,
+                intensity = if (dynamicVisualsActive) 0.90f else 0f,
                 enabled = dynamicVisualsActive,
               )
               .padding(horizontal = 8.dp, vertical = 6.dp),
@@ -925,7 +1163,7 @@ fun NowPlayingScreen(
             showDot = false,
             onClick = {
               viewMode =
-                if (viewMode == NowPlayingViewMode.LYRICS) NowPlayingViewMode.COVER
+                if (viewMode == NowPlayingViewMode.LYRICS) NowPlayingViewMode.DIAL
                 else NowPlayingViewMode.LYRICS
             },
             testTag = "player_lyrics_button",
@@ -942,8 +1180,15 @@ fun NowPlayingScreen(
             icon = Icons.Filled.AutoAwesome,
             label = "Viernes",
             active = false,
+            accentTint = GeminiBlueLight,
             showDot = uiState.playbackSourceLabel.startsWith("Sesión Viernes"),
-            onClick = { showViernesQuickSheet = true },
+            onClick = {
+              if (onOpenViernesAiOverlay != null) {
+                onOpenViernesAiOverlay()
+              } else {
+                showViernesQuickSheet = true
+              }
+            },
             testTag = "player_viernes_button",
           )
           DockUtilityItem(
@@ -966,7 +1211,7 @@ fun NowPlayingScreen(
       onOpenPlaylists = onOpenPlaylists,
       onOpenQueue = { showQueueSheet = true },
       onOpenStudio = onOpenStudio,
-      onOpenViernes = onOpenViernes,
+      onOpenViernes = { onOpenViernesAiOverlay?.invoke() ?: onOpenViernes() },
       onOpenSettings = onOpenSettings,
     )
   }
@@ -1033,6 +1278,8 @@ fun NowPlayingScreen(
       track = track,
       onDismiss = { showTagEditor = false },
       onSave = { t, a, al, g, bpm -> onSaveTagEdit(track.id, t, a, al, g, bpm) },
+      onPickCustomArtwork = { uri -> onUpdateTrackArtwork(track, uri) },
+      onClearCustomArtwork = { onClearTrackArtwork(track) },
     )
   }
 
@@ -1095,22 +1342,23 @@ private fun DockUtilityItem(
   showDot: Boolean,
   onClick: () -> Unit,
   testTag: String,
+  accentTint: Color? = null,
 ) {
   val capsuleColor by
     animateColorAsState(
-      targetValue = if (active) Color.White.copy(alpha = 0.10f) else Color.Transparent,
+      targetValue = if (active) GeminiBlue.copy(alpha = 0.16f) else Color.Transparent,
       animationSpec = tween(180),
       label = "dock_capsule_$label",
     )
   val iconTint by
     animateColorAsState(
-      targetValue = if (active) Color.White else InkDockIcon,
+      targetValue = if (active) GeminiBlueLight else (accentTint ?: InkDockIcon),
       animationSpec = tween(180),
       label = "dock_tint_$label",
     )
   val labelTint by
     animateColorAsState(
-      targetValue = if (active) Color.White else InkSecondary,
+      targetValue = if (active) InkPrimary else InkSecondary,
       animationSpec = tween(180),
       label = "dock_label_$label",
     )
@@ -1133,7 +1381,7 @@ private fun DockUtilityItem(
         modifier = Modifier.size(20.dp),
       )
       if (showDot) {
-        RoseQuartzLiveDot(dotSize = 5.dp, haloSize = 11.dp)
+        GeminiLiveDot(dotSize = 5.dp, haloSize = 11.dp)
       }
     }
     Text(
@@ -1148,8 +1396,8 @@ private fun DockUtilityItem(
 }
 
 /**
- * Scrubber de precisión Obsidian Monolith:
- * Pista ultrafina de 3.dp en reposo que crece suavemente a 5.dp en titanio/blanco marfil al arrastrar.
+ * Scrubber de precisión Obsidian Hi-Fi:
+ * Pista ultrafina de 3.dp en reposo que crece suavemente a 5.dp en Azul Gemini luminoso al arrastrar.
  */
 @Composable
 private fun PrecisionScrubber(
@@ -1168,7 +1416,7 @@ private fun PrecisionScrubber(
     )
   val thumbRadius by
     animateDpAsState(
-      targetValue = if (isDragging) 7.dp else 4.5.dp,
+      targetValue = if (isDragging) 7.dp else 4.8.dp,
       animationSpec = tween(150),
       label = "scrubber_thumb",
     )
@@ -1215,17 +1463,17 @@ private fun PrecisionScrubber(
 
     // Pista inactiva
     drawRoundRect(
-      color = Color.White.copy(alpha = 0.16f),
+      color = Color.White.copy(alpha = 0.14f),
       topLeft = Offset(pad, cy - trackH * 0.5f),
       size = Size(usable, trackH),
       cornerRadius = CornerRadius(trackH, trackH),
     )
 
-    // Pista activa (blanco marfil al arrastrar, titanio en reposo)
+    // Pista activa en Azul Gemini (cero asignaciones por frame)
     val activeW = (thumbX - pad).coerceAtLeast(0f)
     if (activeW > 0f) {
       drawRoundRect(
-        color = if (isDragging) Color.White else TitaniumAccent,
+        color = if (isDragging) GeminiBlueLight else GeminiBlue,
         topLeft = Offset(pad, cy - trackH * 0.5f),
         size = Size(activeW, trackH),
         cornerRadius = CornerRadius(trackH, trackH),
@@ -1233,18 +1481,66 @@ private fun PrecisionScrubber(
     }
 
     if (enabled) {
-      if (isDragging) {
-        drawCircle(
-          color = RoseQuartz.copy(alpha = 0.22f),
-          radius = 13.dp.toPx(),
-          center = Offset(thumbX, cy),
-        )
-      }
       drawCircle(
-        color = Color.White,
+        color = if (isDragging) GeminiBlueGlow else GeminiBlueBorderSubtle,
+        radius = (if (isDragging) 13.dp else 9.dp).toPx(),
+        center = Offset(thumbX, cy),
+      )
+      drawCircle(
+        color = GeminiBlueLight,
         radius = thumbRadius.toPx(),
         center = Offset(thumbX, cy),
       )
     }
   }
 }
+
+/**
+ * Comparador instantáneo A/B (DSP activo vs Bypass plano) con feedback háptico discreto.
+ */
+@Composable
+private fun DspAbComparePill(
+  dspEnabled: Boolean,
+  spatialLabel: String?,
+  onToggle: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val bgColor =
+    if (dspEnabled) GeminiBlue.copy(alpha = 0.18f) else ObsidianGlassSurface.copy(alpha = 0.85f)
+  val borderColor = if (dspEnabled) GeminiBlueLight.copy(alpha = 0.55f) else MonolithHairline
+  val dotColor = if (dspEnabled) GeminiBlueLight else InkNavInactive
+  val labelText =
+    when {
+      !dspEnabled -> "A/B · Bypass"
+      !spatialLabel.isNullOrBlank() -> "A/B · $spatialLabel"
+      else -> "A/B · DSP"
+    }
+
+  Row(
+    modifier =
+      modifier
+        .clip(RoundedCornerShape(50))
+        .background(bgColor)
+        .border(0.75.dp, borderColor, RoundedCornerShape(50))
+        .clickable(onClick = onToggle)
+        .padding(horizontal = 10.dp, vertical = 5.dp)
+        .testTag("player_dsp_ab_toggle"),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(6.dp),
+  ) {
+    Box(
+      modifier = Modifier.size(6.dp).clip(CircleShape).background(dotColor)
+    )
+    Text(
+      text = labelText,
+      fontFamily = FontFamily.SansSerif,
+      fontWeight = FontWeight.SemiBold,
+      fontSize = 11.sp,
+      letterSpacing = 0.2.sp,
+      color = if (dspEnabled) InkPrimary else InkSecondary,
+      maxLines = 1,
+      overflow = TextOverflow.Ellipsis,
+    )
+  }
+}
+

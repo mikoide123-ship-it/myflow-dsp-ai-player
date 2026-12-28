@@ -38,7 +38,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.contentDescription
@@ -53,13 +55,15 @@ import androidx.compose.ui.unit.sp
 import com.example.audio.DspPresets
 import com.example.ui.theme.DarkObsidianCanvas
 import com.example.ui.theme.DarkObsidianSurface
+import com.example.ui.theme.GeminiBlue
+import com.example.ui.theme.GeminiBlueGlow
+import com.example.ui.theme.GeminiBlueLight
 import com.example.ui.theme.InkPrimary
 import com.example.ui.theme.InkSecondary
 import com.example.ui.theme.InkTertiary
 import com.example.ui.theme.IvoryAccent
 import com.example.ui.theme.MonolithGuideLine
 import com.example.ui.theme.MonolithHairline
-import com.example.ui.theme.RoseQuartz
 import com.example.ui.theme.SectionOverlineStyle
 import com.example.ui.theme.TitaniumAccent
 import java.util.Locale
@@ -67,8 +71,8 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
- * Ecualizador gráfico de 10 bandas Dark Obsidian (#0B0D12 / #050506) con sliders verticales
- * precisos por banda (resolución 0.5 dB, doble toque a 0 dB) y curva Bézier en blanco marfil.
+ * Ecualizador gráfico de 10 bandas Dark Obsidian (#0B0B0E / #050506) con sliders verticales
+ * precisos por banda (resolución 0.5 dB, doble toque a 0 dB, háptica calibrada) y curva Bézier.
  */
 @Composable
 fun EqualizerCanvas(
@@ -79,6 +83,7 @@ fun EqualizerCanvas(
 ) {
   val bands = if (bandLevelsMb.size == 10) bandLevelsMb else List(10) { 0 }
   var draggingIndex by remember { mutableIntStateOf(-1) }
+  val haptic = LocalHapticFeedback.current
   val freqLabels = DspPresets.bandLabelsWithUnit
 
   fun snapMillibels(rawMb: Float): Int {
@@ -90,10 +95,10 @@ fun EqualizerCanvas(
     modifier =
       modifier
         .fillMaxWidth()
-        .clip(RoundedCornerShape(16.dp))
-        .background(DarkObsidianSurface)
-        .border(0.75.dp, MonolithHairline, RoundedCornerShape(16.dp))
-        .padding(horizontal = 12.dp, vertical = 16.dp)
+        .clip(RoundedCornerShape(18.dp))
+        .background(Color(0xFF0B0B0E))
+        .border(0.5.dp, Color.White.copy(alpha = 0.055f), RoundedCornerShape(18.dp))
+        .padding(horizontal = 14.dp, vertical = 18.dp)
   ) {
     Row(
       modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
@@ -119,7 +124,7 @@ fun EqualizerCanvas(
         color =
           when {
             !enabled -> InkTertiary
-            draggingIndex >= 0 -> RoseQuartz
+            draggingIndex >= 0 -> GeminiBlueLight
             else -> InkSecondary
           },
         fontWeight = if (draggingIndex >= 0) FontWeight.SemiBold else FontWeight.Normal,
@@ -239,7 +244,7 @@ fun EqualizerCanvas(
               path = fillPath,
               brush =
                 Brush.verticalGradient(
-                  colors = listOf(TitaniumAccent.copy(alpha = 0.14f), Color.Transparent),
+                  colors = listOf(GeminiBlue.copy(alpha = 0.22f), Color.Transparent),
                   startY = topY,
                   endY = botY,
                 ),
@@ -247,7 +252,7 @@ fun EqualizerCanvas(
 
             drawPath(
               path = curvePath,
-              color = IvoryAccent.copy(alpha = 0.88f),
+              color = GeminiBlueLight.copy(alpha = 0.90f),
               style = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round),
             )
           }
@@ -280,19 +285,28 @@ fun EqualizerCanvas(
                   .pointerInput(index, enabled) {
                     if (!enabled) return@pointerInput
                     detectTapGestures(
-                      onDoubleTap = { onUpdateBand(index, 0) },
+                      onDoubleTap = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onUpdateBand(index, 0)
+                      },
                       onTap = { offset ->
                         val padV = 14.dp.toPx()
                         val trackH = (size.height - padV * 2).coerceAtLeast(10f)
                         val nextFrac = (1f - ((offset.y - padV) / trackH)).coerceIn(0f, 1f)
-                        onUpdateBand(index, snapMillibels((nextFrac * 2400f) - 1200f))
+                        val snapped = snapMillibels((nextFrac * 2400f) - 1200f)
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onUpdateBand(index, snapped)
                       },
                     )
                   }
                   .pointerInput(index, enabled) {
                     if (!enabled) return@pointerInput
+                    var lastSnapped = Int.MIN_VALUE
                     detectVerticalDragGestures(
-                      onDragStart = { draggingIndex = index },
+                      onDragStart = {
+                        draggingIndex = index
+                        lastSnapped = bands[index]
+                      },
                       onDragEnd = { draggingIndex = -1 },
                       onDragCancel = { draggingIndex = -1 },
                     ) { change, _ ->
@@ -300,7 +314,12 @@ fun EqualizerCanvas(
                       val padV = 14.dp.toPx()
                       val trackH = (size.height - padV * 2).coerceAtLeast(10f)
                       val nextFrac = (1f - ((change.position.y - padV) / trackH)).coerceIn(0f, 1f)
-                      onUpdateBand(index, snapMillibels((nextFrac * 2400f) - 1200f))
+                      val snapped = snapMillibels((nextFrac * 2400f) - 1200f)
+                      if (snapped != lastSnapped) {
+                        lastSnapped = snapped
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                      }
+                      onUpdateBand(index, snapped)
                     }
                   }
             ) {
@@ -326,8 +345,8 @@ fun EqualizerCanvas(
                 drawRoundRect(
                   color =
                     when {
-                      isDragging -> RoseQuartz
-                      millibels > 0 -> IvoryAccent.copy(alpha = 0.85f)
+                      isDragging -> GeminiBlueLight
+                      millibels > 0 -> GeminiBlue.copy(alpha = 0.88f)
                       else -> TitaniumAccent.copy(alpha = 0.72f)
                     },
                   topLeft = Offset(cx - trackW * 0.5f, activeTop),
@@ -338,7 +357,7 @@ fun EqualizerCanvas(
 
               if (isDragging) {
                 drawCircle(
-                  color = RoseQuartz.copy(alpha = 0.24f),
+                  color = GeminiBlueGlow,
                   radius = 11.dp.toPx(),
                   center = Offset(cx, thumbY),
                 )
@@ -346,7 +365,7 @@ fun EqualizerCanvas(
 
               // Perilla táctil de precisión
               drawCircle(
-                color = if (isDragging) Color.White else IvoryAccent,
+                color = if (isDragging) Color.White else GeminiBlueLight,
                 radius = if (isDragging) 6.dp.toPx() else 4.75.dp.toPx(),
                 center = Offset(cx, thumbY),
               )

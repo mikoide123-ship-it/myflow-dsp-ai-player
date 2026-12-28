@@ -79,7 +79,7 @@ import com.example.ui.theme.MonolithDivider
 import com.example.ui.theme.MonolithHairline
 import com.example.ui.theme.MonolithSurface
 import com.example.ui.theme.MonolithSurfaceActive
-import com.example.ui.theme.RoseQuartz
+import com.example.ui.theme.GeminiBlueLight
 import com.example.ui.theme.SectionOverlineStyle
 import com.example.ui.theme.TitaniumAccent
 import kotlin.math.abs
@@ -503,7 +503,7 @@ fun BoxScope.MyFlowEdgeSidePanel(
             modifier =
               Modifier.size(3.5.dp)
                 .clip(CircleShape)
-                .background(RoseQuartz.copy(alpha = 0.85f))
+                .background(GeminiBlueLight.copy(alpha = 0.85f))
           )
         }
       }

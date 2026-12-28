@@ -1,0 +1,164 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model
+// ===============================================================
+//
+// Collection: users
+// Document ID: {userId} (matches Firebase Auth UID)
+// Access: Owner-only (read, create, update, delete)
+// Fields:
+//   - uid: string (required, immutable, must equal {userId})
+//   - displayName: string (required, max length 80)
+//   - updatedAt: int (required, > 0, epoch milliseconds)
+//   - audio: map (required, strict keys):
+//       - activePresetId: string (required, max length 64)
+//       - spatialModeId: string (required, max length 32)
+//       - bandLevelsMb: list of 10 numbers (required, size == 10)
+//       - preAmpDb: number (int or float, required, -12.0..6.0)
+//       - autoPreAmpEnabled: bool (required)
+//       - bassBoostEnabled: bool (required)
+//       - bassBoostStrength: int (required, 0..1000)
+//       - spatialSurroundEnabled: bool (required)
+//       - spatialStrength: int (required, 0..1000)
+//   - library: map (required, strict keys):
+//       - favoriteTrackIds: list (required, max size 500)
+//       - playlists: list (required, max size 100)
+//   - uiPreferences: map (required, strict keys):
+//       - staticVisualMode: bool (required)
+//       - aiPersonalizationEnabled: bool (required)
+//   - recentAudiusSearches: list (required, max size 10)
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isNumber(val) {
+      return val is int || val is float;
+    }
+
+    function isValidString(val, maxLen) {
+      return val is string && val.size() <= maxLen;
+    }
+
+    function isValidList(val, maxSize) {
+      return val is list && val.size() <= maxSize;
+    }
+
+    function hasExactKeys(mapData, keys) {
+      return mapData is map &&
+             mapData.keys().hasOnly(keys) &&
+             mapData.keys().hasAll(keys);
+    }
+
+    function uidNotModified() {
+      return request.resource.data.uid == resource.data.uid;
+    }
+
+    // ===============================================================
+    // Domain Validators
+    // ===============================================================
+
+    function isValidBandLevels(bands) {
+      return bands is list &&
+             bands.size() == 10 &&
+             isNumber(bands[0]) && isNumber(bands[1]) &&
+             isNumber(bands[2]) && isNumber(bands[3]) &&
+             isNumber(bands[4]) && isNumber(bands[5]) &&
+             isNumber(bands[6]) && isNumber(bands[7]) &&
+             isNumber(bands[8]) && isNumber(bands[9]);
+    }
+
+    function isValidAudio(audio) {
+      return hasExactKeys(audio, [
+               'activePresetId',
+               'spatialModeId',
+               'bandLevelsMb',
+               'preAmpDb',
+               'autoPreAmpEnabled',
+               'bassBoostEnabled',
+               'bassBoostStrength',
+               'spatialSurroundEnabled',
+               'spatialStrength'
+             ]) &&
+             isValidString(audio.activePresetId, 64) &&
+             isValidString(audio.spatialModeId, 32) &&
+             isValidBandLevels(audio.bandLevelsMb) &&
+             isNumber(audio.preAmpDb) &&
+             audio.preAmpDb >= -12.0 &&
+             audio.preAmpDb <= 6.0 &&
+             audio.autoPreAmpEnabled is bool &&
+             audio.bassBoostEnabled is bool &&
+             audio.bassBoostStrength is int &&
+             audio.bassBoostStrength >= 0 &&
+             audio.bassBoostStrength <= 1000 &&
+             audio.spatialSurroundEnabled is bool &&
+             audio.spatialStrength is int &&
+             audio.spatialStrength >= 0 &&
+             audio.spatialStrength <= 1000;
+    }
+
+    function isValidLibrary(library) {
+      return hasExactKeys(library, ['favoriteTrackIds', 'playlists']) &&
+             isValidList(library.favoriteTrackIds, 500) &&
+             isValidList(library.playlists, 100);
+    }
+
+    function isValidUiPreferences(prefs) {
+      return hasExactKeys(prefs, ['staticVisualMode', 'aiPersonalizationEnabled']) &&
+             prefs.staticVisualMode is bool &&
+             prefs.aiPersonalizationEnabled is bool;
+    }
+
+    function isValidUserBackup(data, userId) {
+      return hasExactKeys(data, [
+               'uid',
+               'displayName',
+               'updatedAt',
+               'audio',
+               'library',
+               'uiPreferences',
+               'recentAudiusSearches'
+             ]) &&
+             data.uid is string &&
+             data.uid == userId &&
+             isValidString(data.displayName, 80) &&
+             data.updatedAt is int &&
+             data.updatedAt > 0 &&
+             isValidAudio(data.audio) &&
+             isValidLibrary(data.library) &&
+             isValidUiPreferences(data.uiPreferences) &&
+             isValidList(data.recentAudiusSearches, 10);
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    // Default deny all access across the entire database
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // User-owned MyFlow backup document (strictly owner-only)
+    match /users/{userId} {
+      allow read: if isOwner(userId);
+      allow create: if isOwner(userId) && isValidUserBackup(request.resource.data, userId);
+      allow update: if isOwner(userId) && uidNotModified() && isValidUserBackup(request.resource.data, userId);
+      allow delete: if isOwner(userId);
+    }
+  }
+}

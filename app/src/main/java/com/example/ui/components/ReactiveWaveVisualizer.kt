@@ -34,12 +34,14 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.exp
+import kotlin.math.floor
 import kotlin.math.sin
 
 /**
  * Señal audiorítmica suavizada a 60/120 fps mediante envolvente exponencial asimétrica
- * (attack ~60ms, release ~220ms) y cancelación estricta cuando `staticVisualMode == true`,
- * `!isPlaying` o el ciclo de vida pierde `Lifecycle.State.STARTED`.
+ * (attack ~26ms, release ~165ms), detección de transientes de bombo/energía y tracking continuo
+ * de BPM, con cancelación estricta cuando `staticVisualMode == true`, `!isPlaying` o el ciclo de
+ * vida pierde `Lifecycle.State.STARTED`.
  * Al exponer [State<Float>], sus lecturas dentro de `graphicsLayer` y `Canvas` no disparan recomposiciones.
  */
 @Stable
@@ -49,6 +51,8 @@ class AudioReactiveSignal(
   val stereoSpreadState: State<Float>,
   val phaseSecState: State<Float>,
   val isAnimationActiveState: State<Boolean> = mutableStateOf(false),
+  val beatPulseState: State<Float> = mutableFloatStateOf(0f),
+  val beatCountState: State<Float> = mutableFloatStateOf(0f),
 )
 
 @Composable
@@ -74,6 +78,8 @@ fun rememberAudioReactiveSignal(
   val presence = remember { mutableFloatStateOf(0f) }
   val stereoSpread = remember { mutableFloatStateOf(0f) }
   val phaseSec = remember { mutableFloatStateOf(0f) }
+  val beatPulse = remember { mutableFloatStateOf(0f) }
+  val beatCount = remember { mutableFloatStateOf(0f) }
   val isAnimationActive = remember { mutableStateOf(false) }
 
   val rmsLRef = rememberUpdatedState(rmsLeft)
@@ -89,6 +95,7 @@ fun rememberAudioReactiveSignal(
       energy.floatValue = 0f
       presence.floatValue = 0f
       stereoSpread.floatValue = 0f
+      beatPulse.floatValue = 0f
       return@LaunchedEffect
     }
 
@@ -96,9 +103,12 @@ fun rememberAudioReactiveSignal(
       lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
         isAnimationActive.value = true
         var lastFrameNanos = 0L
-        val attackTau = 0.060f // ~60 ms ataque rápido y líquido
-        val releaseTau = 0.220f // ~220 ms caída orgánica
-        val playRiseTau = 0.140f // Entrada suave al reanudar reproducción en foreground
+        var rollingAvg = 0f
+        val attackTau = 0.026f // ~26 ms ataque rápido para golpes de kick en tiempo real
+        val releaseTau = 0.165f // ~165 ms caída ajustada y musical
+        val beatAttackTau = 0.022f
+        val beatReleaseTau = 0.135f
+        val playRiseTau = 0.120f // Entrada suave al reanudar reproducción en foreground
 
         try {
           while (true) {
@@ -121,23 +131,44 @@ fun rememberAudioReactiveSignal(
               val avgRms = (l + r) * 0.5f
               val beatHz = bpmRef.value.coerceIn(65, 175) / 60f
               val t = phaseSec.floatValue
-              val beatSin = sin(t * beatHz * PI.toFloat())
+
+              // Contador continuo de beats para evitar saltos de fase si cambia el BPM
+              val nextBeatCount = beatCount.floatValue + dt * beatHz
+              beatCount.floatValue = nextBeatCount
+              val beatFrac = nextBeatCount - floor(nextBeatCount)
+              val bpmKick = exp(-beatFrac * 4.5f)
+
+              val beatSin = sin(nextBeatCount * PI.toFloat())
               val organicFloor =
-                0.16f + 0.14f * (beatSin * beatSin) + 0.06f * sin(t * 1.8f + 0.7f)
+                0.16f + 0.16f * (beatSin * beatSin) + 0.06f * sin(t * 1.8f + 0.7f)
 
               val measured =
                 when {
-                  avgRms > 0.003f || pk > 0.006f -> (avgRms * 1.85f + pk * 0.52f).coerceIn(0f, 1f)
+                  avgRms > 0.003f || pk > 0.006f -> (avgRms * 2.25f + pk * 0.68f).coerceIn(0f, 1f)
                   liveAmpRef.value != null -> liveAmpRef.value!!.coerceIn(0f, 1f)
                   else -> organicFloor
                 }
               val targetEnergy = maxOf(measured, organicFloor).coerceIn(0f, 1f)
+
+              // Detección de transientes de audio real respecto a la media móvil reciente
+              val avgCoeff = 1f - exp(-dt / 0.18f)
+              rollingAvg += (measured - rollingAvg) * avgCoeff
+              val transient = ((measured - rollingAvg) * 3.2f).coerceIn(0f, 1f)
 
               val currentE = energy.floatValue
               val eTau = if (targetEnergy > currentE) attackTau else releaseTau
               val eCoeff = 1f - exp(-dt / eTau)
               val nextE = currentE + (targetEnergy - currentE) * eCoeff
               energy.floatValue = nextE.coerceIn(0f, 1f)
+
+              // Pulso del beat combinando transientes reales + pulso BPM escalado por energía
+              val targetBeatPulse =
+                maxOf(transient, bpmKick * (0.45f + 0.55f * targetEnergy)).coerceIn(0f, 1f)
+              val currentBeat = beatPulse.floatValue
+              val bTau = if (targetBeatPulse > currentBeat) beatAttackTau else beatReleaseTau
+              val bCoeff = 1f - exp(-dt / bTau)
+              val nextBeat = currentBeat + (targetBeatPulse - currentBeat) * bCoeff
+              beatPulse.floatValue = nextBeat.coerceIn(0f, 1f)
 
               // Amplitud estéreo (L - R) suavizada
               val targetSpread = (abs(l - r) * 2.1f).coerceIn(0f, 0.35f)
@@ -152,6 +183,7 @@ fun rememberAudioReactiveSignal(
           energy.floatValue = 0f
           presence.floatValue = 0f
           stereoSpread.floatValue = 0f
+          beatPulse.floatValue = 0f
         }
       }
     } finally {
@@ -159,6 +191,7 @@ fun rememberAudioReactiveSignal(
       energy.floatValue = 0f
       presence.floatValue = 0f
       stereoSpread.floatValue = 0f
+      beatPulse.floatValue = 0f
     }
   }
 
@@ -169,6 +202,8 @@ fun rememberAudioReactiveSignal(
       stereoSpreadState = stereoSpread,
       phaseSecState = phaseSec,
       isAnimationActiveState = isAnimationActive,
+      beatPulseState = beatPulse,
+      beatCountState = beatCount,
     )
   }
 }

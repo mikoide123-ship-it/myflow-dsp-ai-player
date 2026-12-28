@@ -7,10 +7,12 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.audio.DspPresetProfile
 import com.example.audio.DspPresets
+import com.example.data.sync.UserCloudBackup
 import com.example.model.AudioOutputDeviceInfo
 import com.example.model.DeviceAcousticProfile
 import com.example.model.DspSettings
@@ -58,14 +60,20 @@ class SettingsDataStore(
     val WINAMP_SKIN = stringPreferencesKey("selected_winamp_skin")
     val VISUALIZER_MODE = stringPreferencesKey("visualizer_mode")
     val USER_IS_SIGNED_IN = booleanPreferencesKey("user_is_signed_in")
+    val USER_UID = stringPreferencesKey("user_uid")
     val USER_NAME = stringPreferencesKey("user_name")
     val USER_EMAIL = stringPreferencesKey("user_email")
+    val USER_PHOTO_URL = stringPreferencesKey("user_photo_url")
     val USER_PROVIDER = stringPreferencesKey("user_provider")
     val USER_GEMINI_API_KEY = stringPreferencesKey("user_gemini_api_key")
     val STATIC_VISUAL_MODE = booleanPreferencesKey("static_visual_mode")
     val HAS_SEEN_WELCOME_ONBOARDING = booleanPreferencesKey("has_seen_welcome_onboarding")
     val INVERT_HORIZONTAL_SWIPE = booleanPreferencesKey("invert_horizontal_swipe")
     val FLOATING_BUBBLE_ENABLED = booleanPreferencesKey("floating_bubble_enabled")
+    val AI_PERSONALIZATION_ENABLED = booleanPreferencesKey("ai_personalization_enabled")
+    val RECENT_AUDIUS_SEARCHES = stringPreferencesKey("recent_audius_searches_json")
+    val LOCAL_BACKUP_UPDATED_AT = longPreferencesKey("local_backup_updated_at")
+    val LAST_CLOUD_SYNC_AT = longPreferencesKey("last_cloud_sync_at")
   }
 
   private val profileJson = Json { ignoreUnknownKeys = true }
@@ -355,21 +363,118 @@ class SettingsDataStore(
     }
   }
 
+  val aiPersonalizationEnabled: Flow<Boolean> =
+    dataStore.data.map { prefs -> prefs[Keys.AI_PERSONALIZATION_ENABLED] ?: true }
+
+  suspend fun setAiPersonalizationEnabled(enabled: Boolean) {
+    dataStore.edit { prefs ->
+      prefs[Keys.AI_PERSONALIZATION_ENABLED] = enabled
+      prefs[Keys.LOCAL_BACKUP_UPDATED_AT] = System.currentTimeMillis()
+    }
+  }
+
+  val recentAudiusSearches: Flow<List<String>> =
+    dataStore.data.map { prefs ->
+      val raw = prefs[Keys.RECENT_AUDIUS_SEARCHES] ?: return@map emptyList()
+      runCatching { profileJson.decodeFromString<List<String>>(raw) }
+        .getOrDefault(emptyList())
+        .map { it.trim().take(80) }
+        .filter { it.isNotEmpty() }
+        .distinct()
+        .take(UserCloudBackup.MAX_RECENT_SEARCHES)
+    }
+
+  suspend fun recordRecentAudiusSearch(query: String) {
+    val clean = query.trim().take(80)
+    if (clean.length < 2) return
+    dataStore.edit { prefs ->
+      val existing =
+        prefs[Keys.RECENT_AUDIUS_SEARCHES]?.let { raw ->
+          runCatching { profileJson.decodeFromString<List<String>>(raw) }.getOrDefault(emptyList())
+        } ?: emptyList()
+      val updated =
+        (listOf(clean) + existing.filterNot { it.equals(clean, ignoreCase = true) })
+          .take(UserCloudBackup.MAX_RECENT_SEARCHES)
+      prefs[Keys.RECENT_AUDIUS_SEARCHES] = profileJson.encodeToString(updated)
+      prefs[Keys.LOCAL_BACKUP_UPDATED_AT] = System.currentTimeMillis()
+    }
+  }
+
+  val localBackupUpdatedAt: Flow<Long> =
+    dataStore.data.map { prefs -> prefs[Keys.LOCAL_BACKUP_UPDATED_AT] ?: 0L }
+
+  suspend fun touchLocalBackupTimestamp(timestampMs: Long = System.currentTimeMillis()) {
+    dataStore.edit { it[Keys.LOCAL_BACKUP_UPDATED_AT] = timestampMs }
+  }
+
+  val lastCloudSyncAt: Flow<Long?> =
+    dataStore.data.map { prefs -> prefs[Keys.LAST_CLOUD_SYNC_AT]?.takeIf { it > 0L } }
+
+  suspend fun setLastCloudSyncAt(timestampMs: Long) {
+    dataStore.edit { it[Keys.LAST_CLOUD_SYNC_AT] = timestampMs }
+  }
+
+  suspend fun applyCloudBackupSnapshot(backup: UserCloudBackup) {
+    val cleanBands =
+      if (backup.audio.bandLevelsMb.size == 10) {
+        backup.audio.bandLevelsMb.map { it.coerceIn(-1200, 1200) }
+      } else {
+        List(10) { 0 }
+      }
+    val cleanSearches =
+      backup.recentAudiusSearches
+        .map { it.trim().take(80) }
+        .filter { it.isNotEmpty() }
+        .distinct()
+        .take(UserCloudBackup.MAX_RECENT_SEARCHES)
+
+    dataStore.edit { prefs ->
+      prefs[Keys.ACTIVE_PRESET_ID] = backup.audio.activePresetId.ifBlank { DspPresets.ID_FLAT }
+      prefs[Keys.SPATIAL_MODE] = SpatialMode.fromId(backup.audio.spatialModeId).id
+      prefs[Keys.BAND_LEVELS] = cleanBands.joinToString(",")
+      prefs[Keys.PRE_AMP_DB] = backup.audio.preAmpDb.coerceIn(-12.0f, 6.0f)
+      prefs[Keys.AUTO_PRE_AMP] = backup.audio.autoPreAmpEnabled
+      prefs[Keys.BASS_BOOST_ENABLED] = backup.audio.bassBoostEnabled
+      prefs[Keys.BASS_BOOST] = backup.audio.bassBoostStrength.coerceIn(0, 1000)
+      prefs[Keys.SPATIAL_ENABLED] = backup.audio.spatialSurroundEnabled
+      prefs[Keys.SPATIAL_STRENGTH] = backup.audio.spatialStrength.coerceIn(0, 1000)
+      prefs[Keys.STATIC_VISUAL_MODE] = backup.uiPreferences.staticVisualMode
+      prefs[Keys.AI_PERSONALIZATION_ENABLED] = backup.uiPreferences.aiPersonalizationEnabled
+      prefs[Keys.RECENT_AUDIUS_SEARCHES] = profileJson.encodeToString(cleanSearches)
+      prefs[Keys.LOCAL_BACKUP_UPDATED_AT] = backup.updatedAt.coerceAtLeast(1L)
+      prefs[Keys.LAST_CLOUD_SYNC_AT] = System.currentTimeMillis()
+    }
+  }
+
   val userProfile: Flow<UserProfile> =
     dataStore.data.map { prefs ->
       UserProfile(
         isSignedIn = prefs[Keys.USER_IS_SIGNED_IN] ?: false,
+        uid = prefs[Keys.USER_UID].orEmpty(),
         userName = prefs[Keys.USER_NAME].orEmpty(),
         userEmail = prefs[Keys.USER_EMAIL].orEmpty(),
-        provider = prefs[Keys.USER_PROVIDER] ?: "local",
+        photoUrl = prefs[Keys.USER_PHOTO_URL]?.takeIf { it.isNotBlank() },
+        provider = prefs[Keys.USER_PROVIDER] ?: "guest",
       )
     }
 
-  suspend fun signInUser(name: String, email: String, provider: String = "local") {
+  suspend fun signInUser(
+    name: String,
+    email: String,
+    provider: String = "local",
+    uid: String = "",
+    photoUrl: String? = null,
+  ) {
     dataStore.edit { prefs ->
       prefs[Keys.USER_IS_SIGNED_IN] = true
+      prefs[Keys.USER_UID] = uid.trim()
       prefs[Keys.USER_NAME] = name.trim()
       prefs[Keys.USER_EMAIL] = email.trim()
+      if (!photoUrl.isNullOrBlank()) {
+        prefs[Keys.USER_PHOTO_URL] = photoUrl.trim()
+      } else {
+        prefs.remove(Keys.USER_PHOTO_URL)
+      }
       prefs[Keys.USER_PROVIDER] = provider
     }
   }
@@ -377,9 +482,12 @@ class SettingsDataStore(
   suspend fun signOutUser() {
     dataStore.edit { prefs ->
       prefs[Keys.USER_IS_SIGNED_IN] = false
+      prefs.remove(Keys.USER_UID)
       prefs.remove(Keys.USER_NAME)
       prefs.remove(Keys.USER_EMAIL)
+      prefs.remove(Keys.USER_PHOTO_URL)
       prefs.remove(Keys.USER_PROVIDER)
+      prefs.remove(Keys.LAST_CLOUD_SYNC_AT)
     }
   }
 

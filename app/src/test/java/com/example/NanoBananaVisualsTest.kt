@@ -29,12 +29,18 @@ import com.example.model.VisualRenderMode
 import com.example.ui.ProMusicUiState
 import com.example.ui.components.AjustesYAcercaSheet
 import com.example.ui.components.AudioReactiveSignal
+import com.example.ui.components.BackgroundMeshShape
 import com.example.ui.components.MonolithCoverStyle
 import com.example.ui.components.NanoBananaAmbientLayer
 import com.example.ui.components.NanoBananaRenderBackend
 import com.example.ui.components.NanoBananaVisualState
+import com.example.ui.components.bakeMeshShapeBitmap
 import com.example.ui.components.rememberAudioReactiveSignal
 import com.example.ui.components.rememberNanoBananaVisualState
+import com.example.ui.components.resolveAdaptiveTrackPaletteFallback
+import com.example.ui.components.resolveBpmColorRotationDegrees
+import com.example.ui.components.resolveBpmHueSlotIndex
+import com.example.ui.components.resolveMeshMorphSample
 import com.example.ui.components.resolveNanoBananaRenderBackend
 import com.example.ui.components.resolveVisualRenderMode
 import com.example.ui.components.shouldAnimateVisuals
@@ -49,6 +55,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -256,6 +264,8 @@ class NanoBananaVisualsTest {
     assertTrue("phaseSec debería avanzar en modo dinámico", visual.phaseSecState.value > 0f)
     assertTrue("presence debería elevarse en modo dinámico", visual.presenceState.value > 0f)
     assertTrue("frameTickCount debería incrementarse", visual.frameTickCountState.value > 0)
+    assertTrue("beatCount debería avanzar al reproducir en dinámico", signal.beatCountState.value > 0f)
+    assertTrue("beatPulse debería activarse al reproducir en dinámico", signal.beatPulseState.value > 0f)
     composeTestRule
       .onNodeWithTag("nano_banana_ambient_layer")
       .assert(hasStateDescription("dinamico_activo"))
@@ -266,10 +276,12 @@ class NanoBananaVisualsTest {
 
     val ticksAtStatic = visual.frameTickCountState.value
     val phaseAtStatic = visual.phaseSecState.value
+    val beatCountAtStatic = signal.beatCountState.value
     assertFalse(visual.isAnimationActiveState.value)
     assertFalse(signal.isAnimationActiveState.value)
     assertEquals(0f, visual.presenceState.value, 0.0001f)
     assertEquals(0f, signal.presenceState.value, 0.0001f)
+    assertEquals(0f, signal.beatPulseState.value, 0.0001f)
     composeTestRule
       .onNodeWithTag("nano_banana_ambient_layer")
       .assert(hasStateDescription("estatico_detenido"))
@@ -278,6 +290,7 @@ class NanoBananaVisualsTest {
     advanceFramesAndLooper(400L)
     assertEquals(ticksAtStatic, visual.frameTickCountState.value)
     assertEquals(phaseAtStatic, visual.phaseSecState.value, 0.0001f)
+    assertEquals(beatCountAtStatic, signal.beatCountState.value, 0.0001f)
 
     // 3. Desactivar modo estático pero pausar reproducción (!isPlaying): sigue bloqueado
     isPlayingState.value = false
@@ -286,6 +299,7 @@ class NanoBananaVisualsTest {
 
     assertFalse(visual.isAnimationActiveState.value)
     assertFalse(signal.isAnimationActiveState.value)
+    assertEquals(0f, signal.beatPulseState.value, 0.0001f)
     assertEquals(ticksAtStatic, visual.frameTickCountState.value)
     composeTestRule
       .onNodeWithTag("nano_banana_ambient_layer")
@@ -299,6 +313,7 @@ class NanoBananaVisualsTest {
     assertTrue(signal.isAnimationActiveState.value)
     assertTrue(visual.frameTickCountState.value > ticksAtStatic)
     assertTrue(visual.phaseSecState.value > phaseAtStatic)
+    assertTrue(signal.beatCountState.value > beatCountAtStatic)
 
     // 5. Pasar a background / pantalla apagada (CREATED < STARTED) -> detiene completamente loops
     composeTestRule.runOnUiThread { lifecycleOwner.registry.currentState = Lifecycle.State.CREATED }
@@ -309,6 +324,7 @@ class NanoBananaVisualsTest {
     assertFalse(visual.isAnimationActiveState.value)
     assertFalse(signal.isAnimationActiveState.value)
     assertEquals(0f, visual.presenceState.value, 0.0001f)
+    assertEquals(0f, signal.beatPulseState.value, 0.0001f)
 
     advanceFramesAndLooper(400L)
     assertEquals(ticksAtBackground, visual.frameTickCountState.value)
@@ -405,5 +421,82 @@ class NanoBananaVisualsTest {
     composeTestRule
       .onNodeWithTag("nano_banana_ambient_layer")
       .assert(hasStateDescription("estatico_detenido"))
+  }
+
+  @Test
+  fun `four prebaked mesh shapes bake cleanly and morph smoothly between distinct shapes`() {
+    val palette = resolveAdaptiveTrackPaletteFallback(null)
+    assertEquals(
+      listOf(
+        BackgroundMeshShape.OLA,
+        BackgroundMeshShape.TUNEL,
+        BackgroundMeshShape.TELA,
+        BackgroundMeshShape.ESPIRAL,
+      ),
+      BackgroundMeshShape.entries,
+    )
+
+    BackgroundMeshShape.entries.forEach { shape ->
+      val colorBmp = bakeMeshShapeBitmap(shape, palette.stops, monochrome = false, widthPx = 120, heightPx = 213)
+      assertNotNull("Color bitmap for $shape should bake cleanly", colorBmp)
+      assertEquals(120, colorBmp!!.width)
+      assertEquals(213, colorBmp.height)
+
+      val monoBmp = bakeMeshShapeBitmap(shape, emptyList(), monochrome = true, widthPx = 120, heightPx = 213)
+      assertNotNull("Mono bitmap for $shape should bake cleanly", monoBmp)
+      assertEquals(120, monoBmp!!.width)
+      assertEquals(213, monoBmp.height)
+    }
+
+    // Durante el hold no hay crossfade (blend == 0f)
+    val holdSample = resolveMeshMorphSample(phaseSec = 3.0f, styleSeed = 1.7f, holdDurationSec = 8.5f, transitionDurationSec = 1.8f)
+    assertEquals(0f, holdSample.blend, 0.0001f)
+    assertNotEquals(holdSample.currentShape, holdSample.nextShape)
+
+    // Durante la transición smoothstep: 0 < blend < 1 y shapes distintos
+    val midTransition = resolveMeshMorphSample(phaseSec = 9.4f, styleSeed = 1.7f, holdDurationSec = 8.5f, transitionDurationSec = 1.8f)
+    assertTrue("Expected mid-transition blend in (0,1) but was ${midTransition.blend}", midTransition.blend > 0.05f && midTransition.blend < 0.95f)
+    assertNotEquals(midTransition.currentShape, midTransition.nextShape)
+
+    // Verificar múltiples ciclos consecutivos y que las formas siempre sean distintas entre sí
+    val seenShapes = mutableSetOf<BackgroundMeshShape>()
+    for (cycle in 0 until 8) {
+      val s = resolveMeshMorphSample(phaseSec = cycle * 10.3f + 0.5f, styleSeed = 2.3f, holdDurationSec = 8.5f, transitionDurationSec = 1.8f)
+      assertNotEquals("Cycle $cycle must transition to a different shape", s.currentShape, s.nextShape)
+      seenShapes.add(s.currentShape)
+    }
+    assertTrue("Morph sequence should visit multiple shapes, saw $seenShapes", seenShapes.size >= 3)
+  }
+
+  @Test
+  fun `bpm harmonic color cycling holds steady per bar glides smoothly on transition beat and stays in table bounds`() {
+    val seed = 1.7f
+    val bar0HoldA = resolveBpmColorRotationDegrees(beatCount = 0.5f, styleSeed = seed, beatsPerColorBar = 4.0f)
+    val bar0HoldB = resolveBpmColorRotationDegrees(beatCount = 2.5f, styleSeed = seed, beatsPerColorBar = 4.0f)
+    val bar1Hold = resolveBpmColorRotationDegrees(beatCount = 4.5f, styleSeed = seed, beatsPerColorBar = 4.0f)
+
+    // Mantiene tono estable durante el 75% inicial del compás (cero estrobo)
+    assertEquals(bar0HoldA, bar0HoldB, 0.0001f)
+    assertNotEquals(bar0HoldA, bar1Hold)
+
+    // En el beat final (3.5 de 4.0), interpola suavemente entre el compás 0 y el compás 1
+    val bar0To1Mid = resolveBpmColorRotationDegrees(beatCount = 3.5f, styleSeed = seed, beatsPerColorBar = 4.0f)
+    val minAngle = minOf(bar0HoldA, bar1Hold)
+    val maxAngle = maxOf(bar0HoldA, bar1Hold)
+    assertTrue(
+      "Expected smooth transition angle between $minAngle and $maxAngle, got $bar0To1Mid",
+      bar0To1Mid > minAngle && bar0To1Mid < maxAngle,
+    )
+
+    // Recorre varios tonos armónicos distintos en 4 compases y siempre cae dentro de 0 until 36
+    val seenAngles = mutableSetOf<Float>()
+    for (bar in 0 until 4) {
+      val beat = bar * 4.0f + 1.0f
+      val deg = resolveBpmColorRotationDegrees(beatCount = beat, styleSeed = seed, beatsPerColorBar = 4.0f)
+      val slot = resolveBpmHueSlotIndex(beatCount = beat, styleSeed = seed, beatsPerColorBar = 4.0f, tableSize = 36)
+      assertTrue("Hue slot $slot must be in 0..35", slot in 0 until 36)
+      seenAngles.add(deg)
+    }
+    assertEquals("Should visit all 4 harmonic hue offsets over 4 bars", 4, seenAngles.size)
   }
 }

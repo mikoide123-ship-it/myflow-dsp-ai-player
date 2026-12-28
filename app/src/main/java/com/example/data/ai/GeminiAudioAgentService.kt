@@ -24,6 +24,12 @@ data class LocalTrackHint(
   val genre: String,
 )
 
+data class GeminiUserPersonalizationContext(
+  val shortName: String? = null,
+  val preferredEqPreset: String? = null,
+  val recentAudiusSearches: List<String> = emptyList(),
+)
+
 data class GeminiAudioAgentContext(
   val currentTrackTitle: String?,
   val currentTrackArtist: String?,
@@ -40,6 +46,7 @@ data class GeminiAudioAgentContext(
   val autoPreAmpEnabled: Boolean = true,
   val limiterActive: Boolean = false,
   val gainReductionDb: Float = 0.0f,
+  val userPersonalization: GeminiUserPersonalizationContext? = null,
 )
 
 sealed interface GeminiToolCall {
@@ -177,6 +184,29 @@ object GeminiAgentProtocol {
       "Siempre que el usuario pida calibrar sonido para su dispositivo, evitar saturación, buscar música en streaming o armar una mezcla, " +
       "invoca la herramienta correspondiente (puedes invocar más de una si la petición combina EQ y música)."
 
+  fun buildSystemInstruction(context: GeminiAudioAgentContext): String {
+    val personalization = context.userPersonalization ?: return SYSTEM_INSTRUCTION
+    val parts = buildList {
+      personalization.shortName?.trim()?.take(24)?.takeIf { it.isNotEmpty() }?.let {
+        add("Usuario: $it")
+      }
+      personalization.preferredEqPreset?.trim()?.take(48)?.takeIf { it.isNotEmpty() }?.let {
+        add("Preset EQ preferido: $it")
+      }
+      val searches =
+        personalization.recentAudiusSearches
+          .map { it.trim().take(48) }
+          .filter { it.isNotEmpty() }
+          .distinct()
+          .take(10)
+      if (searches.isNotEmpty()) {
+        add("Búsquedas recientes en Audius: ${searches.joinToString(", ")}")
+      }
+    }
+    if (parts.isEmpty()) return SYSTEM_INSTRUCTION
+    return "$SYSTEM_INSTRUCTION\nPERFIL PERSONALIZADO DEL USUARIO: ${parts.joinToString(" | ")}."
+  }
+
   fun buildInteractionRequest(
     userPrompt: String,
     context: GeminiAudioAgentContext,
@@ -193,7 +223,7 @@ object GeminiAgentProtocol {
 
     return GeminiInteractionRequest(
       input = fullPrompt,
-      systemInstruction = SYSTEM_INSTRUCTION,
+      systemInstruction = buildSystemInstruction(context),
       tools =
         listOf(
           buildSetEqDeclaration(),

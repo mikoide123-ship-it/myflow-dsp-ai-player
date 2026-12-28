@@ -185,10 +185,9 @@ class DspController private constructor(
     val crossfeed = matchedProfile?.crossfeedAmount ?: 0.11f
     val airExtra = matchedProfile?.airExtraDb ?: 0.0f
 
-    // Evita doble saturación cuando el hardware Android ya aplica BassBoost/Virtualizer en la sesión
-    val binding = sessionEffectsBridge.bindingState.value
-    val swBassScale = if (binding.nativeBassBoostAttached) 0.35f else 1.0f
-    val swSpatialScale = if (binding.nativeVirtualizerAttached) 0.55f else 1.0f
+    // Mantener potencia completa del motor PCM Zero-GC sin recortes por efectos legacy del sistema
+    val swBassScale = 1.0f
+    val swSpatialScale = 1.0f
 
     audioProcessor.setSpatialMode(settings.spatialMode)
     audioProcessor.setSpatialAndBassParams(

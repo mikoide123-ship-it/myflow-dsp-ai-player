@@ -9,6 +9,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.test.core.app.ApplicationProvider
 import com.example.audio.DspTelemetryState
@@ -220,7 +221,7 @@ class SettingsDiagnosticsUiTest {
 
     // Botón para reactivar mensaje de bienvenida
     composeTestRule.onNodeWithText("Ver bienvenida / Guía rápida").assertExists()
-    composeTestRule.onNodeWithTag("settings_reopen_welcome_button").assertExists().performClick()
+    composeTestRule.onNodeWithTag("settings_reopen_welcome_button").assertExists().performScrollTo().performClick()
     composeTestRule.waitForIdle()
 
     assertTrue(reopenedWelcome)
@@ -339,5 +340,74 @@ class SettingsDiagnosticsUiTest {
     } finally {
       scope2.cancel()
     }
+  }
+
+  @Test
+  fun `ajustes sheet tabbed navigation filters audio visuals ai account and tech spec sections`() {
+    composeTestRule.setContent {
+      ProMusicTheme {
+        AjustesYAcercaSheet(
+          crossfadeSeconds = 3,
+          sleepTimerRemainingSec = null,
+          geminiKeyStatus = GeminiKeyStatus(),
+          onSetCrossfadeSeconds = {},
+          onSetSleepTimerMinutes = {},
+          onSaveGeminiApiKey = {},
+          onClearGeminiApiKey = {},
+          onDismiss = {},
+        )
+      }
+    }
+    composeTestRule.waitForIdle()
+
+    // Barra de pestañas y las 5 pestañas presentes
+    composeTestRule.onNodeWithTag("settings_tab_bar").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("settings_tab_all").assertExists()
+    composeTestRule.onNodeWithTag("settings_tab_audio").assertExists()
+    composeTestRule.onNodeWithTag("settings_tab_visuales").assertExists()
+    composeTestRule.onNodeWithTag("settings_tab_ai_account").assertExists()
+    composeTestRule.onNodeWithTag("settings_tab_tech_spec").assertExists()
+
+    // Estado inicial "Todo" muestra todas las secciones
+    composeTestRule.onNodeWithTag("settings_section_audio").assertExists()
+    composeTestRule.onNodeWithTag("settings_section_visuals").assertExists()
+    composeTestRule.onNodeWithTag("settings_section_ai_account").assertExists()
+    composeTestRule.onNodeWithTag("settings_section_tech_spec").assertExists()
+
+    // Pestaña Visuales -> solo toggle de visuales estáticos
+    composeTestRule.onNodeWithTag("settings_tab_visuales").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("settings_static_visual_mode_toggle").assertExists()
+    composeTestRule.onNodeWithTag("settings_diagnostics_card").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("settings_cloud_account_card").assertDoesNotExist()
+
+    // Pestaña Ficha técnica -> diagnóstico HUD + botón bienvenida
+    composeTestRule.onNodeWithTag("settings_tab_tech_spec").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("settings_diagnostics_card").assertExists()
+    composeTestRule.onNodeWithTag("settings_reopen_welcome_button").assertExists()
+    composeTestRule.onNodeWithTag("settings_static_visual_mode_toggle").assertDoesNotExist()
+
+    // Pestaña Audio -> controles de gestos horizontales y burbuja flotante
+    composeTestRule.onNodeWithTag("settings_tab_audio").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("settings_invert_horizontal_swipe_toggle").assertExists()
+    composeTestRule.onNodeWithTag("settings_floating_bubble_toggle").assertExists()
+    composeTestRule.onNodeWithTag("settings_diagnostics_card").assertDoesNotExist()
+
+    // Pestaña IA y Cuenta -> tarjeta cloud y fila de clave Gemini
+    composeTestRule.onNodeWithTag("settings_tab_ai_account").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("settings_cloud_account_card").assertExists()
+    composeTestRule.onNodeWithTag("settings_gemini_key_row").assertExists()
+    composeTestRule.onNodeWithTag("settings_static_visual_mode_toggle").assertDoesNotExist()
+
+    // Volver a "Todo" restaura las 4 secciones
+    composeTestRule.onNodeWithTag("settings_tab_all").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("settings_section_audio").assertExists()
+    composeTestRule.onNodeWithTag("settings_section_visuals").assertExists()
+    composeTestRule.onNodeWithTag("settings_section_ai_account").assertExists()
+    composeTestRule.onNodeWithTag("settings_section_tech_spec").assertExists()
   }
 }

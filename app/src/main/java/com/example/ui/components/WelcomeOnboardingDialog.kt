@@ -1,145 +1,338 @@
 package com.example.ui.components
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.Podcasts
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.lifecycle.Lifecycle
+import com.example.BuildConfig
+import com.example.ui.theme.GeminiBlue
+import com.example.ui.theme.GeminiBlueLight
 import com.example.ui.theme.InkMuted
 import com.example.ui.theme.InkPrimary
 import com.example.ui.theme.InkSecondary
-import com.example.ui.theme.IvoryAccent
 import com.example.ui.theme.MonolithBlack
-import com.example.ui.theme.MonolithCanvas
 import com.example.ui.theme.MonolithHairline
-import com.example.ui.theme.MonolithSurface
-import com.example.ui.theme.MonolithSurfaceActive
-import com.example.ui.theme.RoseQuartz
-import com.example.ui.theme.SectionOverlineStyle
+import com.example.ui.theme.ObsidianGlassSurface
 import com.example.ui.theme.TitaniumAccent
+import kotlin.math.pow
+
+private const val WELCOME_ZOOM_DURATION_MS = 520
 
 /**
- * Diálogo compacto de bienvenida / guía rápida en estética Obsidian Monolith.
- * Se muestra automáticamente en el primer arranque (`hasSeenWelcomeOnboarding == false`)
- * y puede reactivarse manualmente en cualquier momento desde Ajustes.
+ * Portada de bienvenida a pantalla completa en estética **Obsidian Hi-Fi 3D + Azul Gemini**:
+ * - Fondo AMOLED `#000000` con malla Ola muy sutil
+ * - Escenario 3D interactivo con infinito de cristal y 4 circuitos sutiles en colores Google
+ * - Transición de zoom hiperdinámico (~520 ms) atravesando el infinito al pulsar **Comenzar →**
+ * - Respeta estrictamente `staticVisualMode` y `Lifecycle.State.STARTED` (0 loops en reposo/background)
+ * - Reactivable manualmente en cualquier momento desde Ajustes
  */
 @Composable
 fun WelcomeOnboardingDialog(
   onComplete: () -> Unit,
+  staticVisualMode: Boolean = LocalStaticVisualMode.current,
 ) {
-  val cardShape = RoundedCornerShape(24.dp)
+  val haptic = LocalHapticFeedback.current
+  val lifecycleState by rememberLifecycleState()
+  val animateAmbient = !staticVisualMode && lifecycleState.isAtLeast(Lifecycle.State.STARTED)
+
+  var isExiting by remember { mutableStateOf(false) }
+  val exitProgress = remember { Animatable(0f) }
+
+  // Loop continuo ligero solo cuando modo dinámico está activo y el host está en STARTED
+  val ambientPhaseState =
+    if (animateAmbient && !isExiting) {
+      val transition = rememberInfiniteTransition(label = "welcome_3d_infinity_loop")
+      transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec =
+          infiniteRepeatable(
+            animation = tween(durationMillis = 9000, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+          ),
+        label = "welcome_ambient_phase",
+      )
+    } else {
+      remember { mutableFloatStateOf(0.12f) }
+    }
+
+  val triggerExit: () -> Unit = {
+    if (!isExiting) {
+      haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+      if (staticVisualMode) {
+        onComplete()
+      } else {
+        isExiting = true
+      }
+    }
+  }
+
+  LaunchedEffect(isExiting) {
+    if (isExiting) {
+      exitProgress.animateTo(
+        targetValue = 1f,
+        animationSpec =
+          tween(
+            durationMillis = WELCOME_ZOOM_DURATION_MS,
+            easing = CubicBezierEasing(0.20f, 0f, 0.08f, 1f),
+          ),
+      )
+      onComplete()
+    }
+  }
+
+  val wordmarkText =
+    remember {
+      buildAnnotatedString {
+        withStyle(SpanStyle(color = InkPrimary, fontWeight = FontWeight.Bold)) { append("My") }
+        withStyle(
+          SpanStyle(
+            brush = Brush.horizontalGradient(listOf(GeminiBlue, GeminiBlueLight)),
+            fontWeight = FontWeight.Bold,
+          )
+        ) {
+          append("Flow")
+        }
+      }
+    }
+
+  val buttonBorderBrush =
+    remember {
+      Brush.horizontalGradient(
+        colors = listOf(GeminiBlue.copy(alpha = 0.72f), GeminiBlueLight, GeminiBlue.copy(alpha = 0.72f))
+      )
+    }
+
+  val buttonFillBrush =
+    remember {
+      Brush.radialGradient(
+        colors = listOf(Color(0xFF1A2945), ObsidianGlassSurface.copy(alpha = 0.94f))
+      )
+    }
+
+  val exitVal = exitProgress.value
+  val uiFade = (1f - (exitVal / 0.35f)).coerceIn(0f, 1f)
+  val bgFade = (1f - exitVal.pow(1.8f)).coerceIn(0f, 1f)
 
   Dialog(
-    onDismissRequest = onComplete,
-    properties = DialogProperties(usePlatformDefaultWidth = true),
+    onDismissRequest = triggerExit,
+    properties =
+      DialogProperties(
+        usePlatformDefaultWidth = false,
+        decorFitsSystemWindows = false,
+      ),
   ) {
-    Column(
+    Box(
       modifier =
-        Modifier.fillMaxWidth()
-          .clip(cardShape)
-          .background(MonolithCanvas)
-          .border(0.75.dp, MonolithHairline, cardShape)
-          .padding(horizontal = 20.dp, vertical = 20.dp)
+        Modifier.fillMaxSize()
+          .graphicsLayer { alpha = bgFade }
+          .background(MonolithBlack)
           .testTag("welcome_onboarding_dialog"),
-      verticalArrangement = Arrangement.spacedBy(16.dp),
+      contentAlignment = Alignment.Center,
     ) {
-      // Encabezado sobrio Obsidian Monolith + micro-acento RoseQuartz (<= 2%)
-      Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-        Row(
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(7.dp),
+      HiFiAmbientRibbonBackdrop(alpha = 0.14f)
+
+      Column(
+        modifier =
+          Modifier.fillMaxSize()
+            .widthIn(max = 500.dp)
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .padding(horizontal = 24.dp, vertical = 22.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+      ) {
+        // 1. ENCABEZADO (se disuelve al iniciar el zoom hiperdinámico)
+        Spacer(modifier = Modifier.height(14.dp))
+        Column(
+          modifier =
+            Modifier.fillMaxWidth().graphicsLayer {
+              alpha = uiFade
+              translationY = -exitVal * 46f
+            },
+          horizontalAlignment = Alignment.CenterHorizontally,
+          verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-          RoseQuartzLiveDot(dotSize = 5.dp, haloSize = 12.dp)
           Text(
-            text = "BIENVENIDO A MYFLOW",
-            style = SectionOverlineStyle,
-            color = TitaniumAccent,
+            text = "BIENVENIDO A",
+            fontFamily = FontFamily.SansSerif,
+            fontWeight = FontWeight.Medium,
+            fontSize = 11.sp,
+            letterSpacing = 2.8.sp,
+            color = TitaniumAccent.copy(alpha = 0.78f),
+          )
+          Text(
+            text = wordmarkText,
+            fontFamily = FontFamily.SansSerif,
+            fontSize = 44.sp,
+            lineHeight = 48.sp,
+            letterSpacing = (-1.0).sp,
+            textAlign = TextAlign.Center,
+          )
+          Text(
+            text = "Tu música, en alta precisión.",
+            fontFamily = FontFamily.SansSerif,
+            fontWeight = FontWeight.Normal,
+            fontSize = 15.sp,
+            lineHeight = 20.sp,
+            color = InkSecondary,
+            textAlign = TextAlign.Center,
           )
         }
-        Text(
-          text = "Audio de alta precisión en tu bolsillo",
-          fontFamily = FontFamily.SansSerif,
-          fontWeight = FontWeight.SemiBold,
-          fontSize = 18.sp,
-          lineHeight = 23.sp,
-          letterSpacing = (-0.25).sp,
-          color = InkPrimary,
+
+        // 2. ESCENARIO CENTRAL 3D: Infinito de cristal + circuitos sutiles Google
+        WelcomeInfinity3DStage(
+          ambientPhase = ambientPhaseState.value,
+          exitProgress = exitVal,
+          staticVisualMode = staticVisualMode,
+          modifier = Modifier.fillMaxWidth().weight(1f),
         )
+
+        // 3. FRANJA COMPACTA DE 3 PILARES (se disuelve al iniciar el zoom)
+        Column(
+          modifier =
+            Modifier.fillMaxWidth()
+              .graphicsLayer {
+                alpha = uiFade
+                translationY = exitVal * 38f
+              }
+              .clip(RoundedCornerShape(18.dp))
+              .background(ObsidianGlassSurface.copy(alpha = 0.80f))
+              .border(0.75.dp, MonolithHairline, RoundedCornerShape(18.dp))
+              .padding(horizontal = 14.dp, vertical = 12.dp),
+          verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          WelcomePillarCompactRow(
+            icon = Icons.Outlined.GraphicEq,
+            title = "Audio Pro DSP Zero-GC",
+          )
+          WelcomePillarCompactRow(
+            icon = Icons.Outlined.Podcasts,
+            title = "Streaming directo con Audius",
+          )
+          WelcomePillarCompactRow(
+            icon = Icons.Outlined.AutoAwesome,
+            title = "Viernes AI híbrido",
+          )
+        }
+
+        Spacer(modifier = Modifier.height(22.dp))
+
+        // 4. BOTÓN PROTAGONISTA "Comenzar →" en cristal oscuro con aro Azul Gemini
+        val pillShape = RoundedCornerShape(50)
+        Row(
+          modifier =
+            Modifier.graphicsLayer {
+                alpha = uiFade
+                scaleX = 1f - exitVal * 0.14f
+                scaleY = 1f - exitVal * 0.14f
+                translationY = exitVal * 52f
+              }
+              .shadow(
+                elevation = 18.dp,
+                shape = pillShape,
+                ambientColor = GeminiBlue,
+                spotColor = GeminiBlue,
+              )
+              .clip(pillShape)
+              .background(buttonFillBrush)
+              .border(1.25.dp, buttonBorderBrush, pillShape)
+              .obsidianContourShimmer(
+                cornerRadius = 28.dp,
+                intensity = if (staticVisualMode || isExiting) 0f else 0.90f,
+                enabled = !staticVisualMode && !isExiting,
+              )
+              .obsidianPress(targetScale = 0.95f, role = Role.Button, onClick = triggerExit)
+              .padding(horizontal = 34.dp, vertical = 14.dp)
+              .testTag("welcome_onboarding_start_button"),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.Center,
+        ) {
+          Text(
+            text = "Comenzar",
+            fontFamily = FontFamily.SansSerif,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 15.5.sp,
+            letterSpacing = 0.2.sp,
+            color = InkPrimary,
+          )
+          Spacer(modifier = Modifier.width(8.dp))
+          Icon(
+            imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+            contentDescription = null,
+            tint = GeminiBlueLight,
+            modifier = Modifier.size(18.dp),
+          )
+        }
+
+        Spacer(modifier = Modifier.height(16.dp))
+
+        // 5. PIE DISCRETO
         Text(
-          text = "Tres pilares diseñados para sonar limpio, responder al instante y cuidar tu batería.",
+          text = "Audio Hi-Fi · v${BuildConfig.VERSION_NAME}",
           fontFamily = FontFamily.SansSerif,
-          fontSize = 12.sp,
-          lineHeight = 16.5.sp,
+          fontSize = 11.5.sp,
+          letterSpacing = 0.4.sp,
           color = InkMuted,
-        )
-      }
-
-      // 3 capacidades clave
-      Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        OnboardingCapabilityRow(
-          icon = Icons.Outlined.GraphicEq,
-          title = "Audio Pro DSP Zero-GC",
-          description =
-            "Ecualizador de 10 bandas, Pre-Amp inteligente, limitador Soft-Knee y THX 360° sin cortes.",
-        )
-        OnboardingCapabilityRow(
-          icon = Icons.Outlined.Podcasts,
-          title = "Streaming directo con Audius",
-          description =
-            "Explora tendencias y busca música gratis al instante, sin depender de claves de IA.",
-        )
-        OnboardingCapabilityRow(
-          icon = Icons.Outlined.AutoAwesome,
-          title = "Viernes AI híbrido",
-          description =
-            "Carril local de 0 tokens para géneros y Modo DJ, más calibración acústica con Gemini.",
-        )
-      }
-
-      // CTA principal en IvoryAccent sobre MonolithBlack
-      Box(
-        modifier =
-          Modifier.fillMaxWidth()
-            .height(44.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .background(IvoryAccent)
-            .obsidianPress(targetScale = 0.97f, role = Role.Button, onClick = onComplete)
-            .testTag("welcome_onboarding_start_button"),
-        contentAlignment = Alignment.Center,
-      ) {
-        Text(
-          text = "Empezar",
-          fontFamily = FontFamily.SansSerif,
-          fontWeight = FontWeight.SemiBold,
-          fontSize = 13.5.sp,
-          color = MonolithBlack,
+          modifier = Modifier.graphicsLayer { alpha = uiFade },
         )
       }
     }
@@ -147,58 +340,29 @@ fun WelcomeOnboardingDialog(
 }
 
 @Composable
-private fun OnboardingCapabilityRow(
+private fun WelcomePillarCompactRow(
   icon: ImageVector,
   title: String,
-  description: String,
 ) {
-  val rowShape = RoundedCornerShape(14.dp)
   Row(
-    modifier =
-      Modifier.fillMaxWidth()
-        .clip(rowShape)
-        .background(MonolithSurface)
-        .border(0.75.dp, MonolithHairline, rowShape)
-        .padding(horizontal = 12.dp, vertical = 11.dp),
-    verticalAlignment = Alignment.Top,
-    horizontalArrangement = Arrangement.spacedBy(11.dp),
+    modifier = Modifier.fillMaxWidth(),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(10.dp),
   ) {
-    Box(
-      modifier =
-        Modifier.size(34.dp)
-          .clip(CircleShape)
-          .background(MonolithSurfaceActive)
-          .border(0.75.dp, MonolithHairline, CircleShape),
-      contentAlignment = Alignment.Center,
-    ) {
-      Icon(
-        imageVector = icon,
-        contentDescription = null,
-        tint = TitaniumAccent,
-        modifier = Modifier.size(17.dp),
-      )
-    }
-
-    Column(
-      modifier = Modifier.weight(1f),
-      verticalArrangement = Arrangement.spacedBy(2.dp),
-    ) {
-      Text(
-        text = title,
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 13.sp,
-        color = InkPrimary,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-      )
-      Text(
-        text = description,
-        fontFamily = FontFamily.SansSerif,
-        fontSize = 11.5.sp,
-        lineHeight = 15.5.sp,
-        color = InkSecondary,
-      )
-    }
+    Icon(
+      imageVector = icon,
+      contentDescription = null,
+      tint = GeminiBlueLight,
+      modifier = Modifier.size(16.dp),
+    )
+    Text(
+      text = title,
+      fontFamily = FontFamily.SansSerif,
+      fontWeight = FontWeight.Medium,
+      fontSize = 12.5.sp,
+      color = InkPrimary.copy(alpha = 0.90f),
+      maxLines = 1,
+      overflow = TextOverflow.Ellipsis,
+    )
   }
 }

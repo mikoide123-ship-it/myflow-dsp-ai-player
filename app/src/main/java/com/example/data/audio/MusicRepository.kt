@@ -1,6 +1,9 @@
 package com.example.data.audio
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
 import com.example.data.local.BuiltInEqPresets
 import com.example.data.local.CustomEqPresetEntity
 import com.example.data.local.FavoriteTrackEntity
@@ -15,10 +18,14 @@ import com.example.model.EqPreset
 import com.example.model.PlaylistSummary
 import com.example.model.Track
 import com.example.model.TrackSource
+import java.io.File
+import java.io.FileOutputStream
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
 
 class MusicRepository(
   private val context: Context,
@@ -117,6 +124,7 @@ class MusicRepository(
             album = ov?.album ?: track.album,
             genre = ov?.genre ?: track.genre,
             bpm = ov?.bpm ?: track.bpm,
+            artworkUri = ov?.customArtworkUri?.takeIf { it.isNotBlank() } ?: track.artworkUri,
             isFavorite = track.id in favoriteIds,
             playCount = hist?.playCount ?: 0,
             lastPlayedAt = hist?.lastPlayedAt ?: 0L,
@@ -266,6 +274,7 @@ class MusicRepository(
     genre: String,
     bpm: Int,
   ) {
+    val existing = dao.getTagOverride(trackId)
     dao.upsertTagOverride(
       TrackTagOverrideEntity(
         trackId = trackId,
@@ -274,8 +283,107 @@ class MusicRepository(
         album = album.trim(),
         genre = genre.trim(),
         bpm = bpm.coerceIn(50, 200),
+        customArtworkUri = existing?.customArtworkUri,
       )
     )
+  }
+
+  /**
+   * Copia una imagen elegida del dispositivo hacia almacenamiento interno (`filesDir/custom_artwork`),
+   * redimensionada a <= 1024 px en JPEG 88% para carga instantánea sin depender de permisos temporales.
+   */
+  suspend fun saveTrackCustomArtwork(
+    track: Track,
+    sourceUri: Uri,
+  ): String? =
+    withContext(Dispatchers.IO) {
+      val artworkDir = File(context.filesDir, CUSTOM_ARTWORK_DIR).apply { mkdirs() }
+      val decoded = decodeDownsampledBitmap(sourceUri, maxDimensionPx = 1024) ?: return@withContext null
+      val safeId = track.id.hashCode().toUInt().toString(16)
+      val outFile = File(artworkDir, "cover_${safeId}_${System.currentTimeMillis()}.jpg")
+
+      val saved =
+        try {
+          FileOutputStream(outFile).use { out ->
+            decoded.compress(Bitmap.CompressFormat.JPEG, 88, out)
+          }
+          true
+        } catch (_: Throwable) {
+          runCatching { outFile.delete() }
+          false
+        } finally {
+          runCatching { decoded.recycle() }
+        }
+
+      if (!saved || !outFile.exists()) return@withContext null
+
+      val existing = dao.getTagOverride(track.id)
+      deleteOwnedCustomArtworkFile(artworkDir, existing?.customArtworkUri)
+
+      val newUriString = Uri.fromFile(outFile).toString()
+      dao.upsertTagOverride(
+        TrackTagOverrideEntity(
+          trackId = track.id,
+          title = existing?.title ?: track.title,
+          artist = existing?.artist ?: track.artist,
+          album = existing?.album ?: track.album,
+          genre = existing?.genre ?: track.genre,
+          bpm = (existing?.bpm ?: track.bpm).coerceIn(50, 200),
+          customArtworkUri = newUriString,
+          updatedAt = System.currentTimeMillis(),
+        )
+      )
+      newUriString
+    }
+
+  suspend fun clearTrackCustomArtwork(track: Track) {
+    withContext(Dispatchers.IO) {
+      val existing = dao.getTagOverride(track.id) ?: return@withContext
+      val artworkDir = File(context.filesDir, CUSTOM_ARTWORK_DIR)
+      deleteOwnedCustomArtworkFile(artworkDir, existing.customArtworkUri)
+      dao.upsertTagOverride(
+        existing.copy(
+          customArtworkUri = null,
+          updatedAt = System.currentTimeMillis(),
+        )
+      )
+    }
+  }
+
+  private fun decodeDownsampledBitmap(uri: Uri, maxDimensionPx: Int): Bitmap? =
+    runCatching {
+        val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        context.contentResolver.openInputStream(uri)?.use { stream ->
+          BitmapFactory.decodeStream(stream, null, boundsOpts)
+        }
+        val rawW = boundsOpts.outWidth
+        val rawH = boundsOpts.outHeight
+        if (rawW <= 0 || rawH <= 0) return@runCatching null
+
+        var sampleSize = 1
+        while (rawW / sampleSize > maxDimensionPx || rawH / sampleSize > maxDimensionPx) {
+          sampleSize *= 2
+        }
+        val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+        context.contentResolver.openInputStream(uri)?.use { stream ->
+          BitmapFactory.decodeStream(stream, null, decodeOpts)
+        }
+      }
+      .getOrNull()
+
+  private fun deleteOwnedCustomArtworkFile(artworkDir: File, uriString: String?) {
+    if (uriString.isNullOrBlank()) return
+    runCatching {
+      val path = Uri.parse(uriString).path ?: return
+      val file = File(path)
+      if (file.exists() && file.parentFile?.canonicalPath == artworkDir.canonicalPath) {
+        file.delete()
+      }
+    }
+  }
+
+  companion object {
+    const val CUSTOM_ARTWORK_DIR = "custom_artwork"
   }
 
   suspend fun addStreamStation(name: String, url: String, genre: String) {

@@ -1,5 +1,8 @@
 package com.example.ui.screens
 
+import android.content.Intent
+import android.media.audiofx.AudioEffect
+import android.provider.Settings
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -10,6 +13,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -50,6 +54,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -57,6 +62,9 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -69,11 +77,15 @@ import com.example.model.AudioOutputDeviceInfo
 import com.example.model.EqPreset
 import com.example.ui.ProMusicUiState
 import com.example.ui.components.EqualizerCanvas
+import com.example.ui.components.HiFiAmbientRibbonBackdrop
 import com.example.ui.components.ObsidianSlider
 import com.example.ui.components.SaveEqPresetDialog
 import com.example.ui.theme.DarkObsidianBlack
 import com.example.ui.theme.DarkObsidianCanvas
 import com.example.ui.theme.DarkObsidianSurface
+import com.example.ui.theme.GeminiBlue
+import com.example.ui.theme.GeminiBlueBorderSubtle
+import com.example.ui.theme.GeminiBlueLight
 import com.example.ui.theme.InkPrimary
 import com.example.ui.theme.InkSecondary
 import com.example.ui.theme.InkTertiary
@@ -83,14 +95,13 @@ import com.example.ui.theme.MonolithDivider
 import com.example.ui.theme.MonolithHairline
 import com.example.ui.theme.MonolithHairlineSelected
 import com.example.ui.theme.MonolithSurfaceActive
-import com.example.ui.theme.RoseQuartz
 import com.example.ui.theme.SectionOverlineStyle
 import com.example.ui.theme.TitaniumAccent
 import java.util.Locale
 import kotlin.math.roundToInt
 
 /**
- * Pantalla de control DSP de MyFlow bajo la estética Dark Obsidian (#000000, #050506, #0B0D12).
+ * Pantalla de control DSP de MyFlow bajo la estética Obsidian Hi-Fi + Azul Gemini.
  * Conecta directamente al motor Zero-GC de 10 bandas, Bass Boost, Virtualizer THX 360°
  * y el `audioSessionId` activo de [com.example.audio.DspController].
  */
@@ -124,9 +135,14 @@ fun AudioStudioScreen(
     remember(uiState.eqPresets) {
       uiState.eqPresets.ifEmpty { DspPresets.toEqPresets() }
     }
+  val context = LocalContext.current
+  val haptic = LocalHapticFeedback.current
   var showSavePresetDialog by remember { mutableStateOf(false) }
+  var showSystemAudioTip by rememberSaveable { mutableStateOf(true) }
 
   Box(modifier = modifier.fillMaxSize().background(DarkObsidianBlack).testTag("dsp_control_screen")) {
+    HiFiAmbientRibbonBackdrop(alpha = 0.16f)
+
     Column(
       modifier =
         Modifier.fillMaxSize()
@@ -137,11 +153,11 @@ fun AudioStudioScreen(
     ) {
       Column(
         modifier = Modifier.widthIn(max = 600.dp).fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(22.dp),
+        verticalArrangement = Arrangement.spacedBy(26.dp),
       ) {
         // 1. Encabezado editorial Dark Obsidian + badge de sesión de audio activa
         Row(
-          modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 18.dp),
+          modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 20.dp),
           horizontalArrangement = Arrangement.SpaceBetween,
           verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -152,6 +168,7 @@ fun AudioStudioScreen(
             Text(
               text = "Control DSP",
               style = MaterialTheme.typography.headlineMedium,
+              fontWeight = FontWeight.Bold,
               color = InkPrimary,
               maxLines = 1,
               overflow = TextOverflow.Ellipsis,
@@ -174,8 +191,8 @@ fun AudioStudioScreen(
           val sessionDotColor =
             when {
               !dsp.dspEnabled -> InkTertiary
-              activeSessionId > 0 -> RoseQuartz
-              dspTelemetry.peakEnergy > 0.04f -> IvoryAccent
+              activeSessionId > 0 -> GeminiBlueLight
+              dspTelemetry.peakEnergy > 0.04f -> GeminiBlue
               else -> TitaniumAccent
             }
 
@@ -183,7 +200,7 @@ fun AudioStudioScreen(
             modifier =
               Modifier.clip(RoundedCornerShape(50))
                 .background(DarkObsidianSurface)
-                .border(0.75.dp, MonolithHairline, RoundedCornerShape(50))
+                .border(0.75.dp, if (dsp.dspEnabled) GeminiBlueBorderSubtle else MonolithHairline, RoundedCornerShape(50))
                 .padding(horizontal = 11.dp, vertical = 6.dp)
                 .testTag("dsp_session_badge"),
             verticalAlignment = Alignment.CenterVertically,
@@ -207,6 +224,48 @@ fun AudioStudioScreen(
           modifier = Modifier.padding(horizontal = 20.dp),
         )
 
+        // 1b2. Comparador instantáneo A/B (DSP activo vs Bypass plano)
+        DspAbComparatorBar(
+          dspEnabled = dsp.dspEnabled,
+          activeModeLabel =
+            if (dsp.spatialSurroundEnabled) dsp.spatialMode.label else "EQ 10B",
+          onSelectDspEnabled = { enabled ->
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            onSetDspEnabled(enabled)
+          },
+          modifier = Modifier.padding(horizontal = 20.dp),
+        )
+
+        // 1c. Recomendación descartable sobre Dolby Atmos / mejoras del sistema
+        if (showSystemAudioTip) {
+          SystemAudioEnhancementTipCard(
+            onOpenSystemAudio = {
+              haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+              val panelIntent =
+                Intent(AudioEffect.ACTION_DISPLAY_AUDIO_EFFECT_CONTROL_PANEL).apply {
+                  putExtra(AudioEffect.EXTRA_PACKAGE_NAME, context.packageName)
+                  putExtra(AudioEffect.EXTRA_CONTENT_TYPE, AudioEffect.CONTENT_TYPE_MUSIC)
+                  addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+              val openedPanel = runCatching { context.startActivity(panelIntent) }.isSuccess
+              if (!openedPanel) {
+                runCatching {
+                  context.startActivity(
+                    Intent(Settings.ACTION_SOUND_SETTINGS).apply {
+                      addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                  )
+                }
+              }
+            },
+            onDismiss = {
+              haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+              showSystemAudioTip = false
+            },
+            modifier = Modifier.padding(horizontal = 20.dp),
+          )
+        }
+
         // 2. Interruptores rápidos de módulos DSP (Master, EQ 10B, Bass Boost, Virtualizer)
         Column(
           modifier = Modifier.padding(horizontal = 20.dp).testTag("dsp_quick_switches"),
@@ -227,7 +286,7 @@ fun AudioStudioScreen(
               icon = Icons.Outlined.PowerSettingsNew,
               checked = dsp.dspEnabled,
               enabled = true,
-              accentActive = RoseQuartz,
+              accentActive = GeminiBlue,
               onCheckedChange = onSetDspEnabled,
               switchTestTag = "dsp_master_switch",
               modifier = Modifier.weight(1f),
@@ -238,7 +297,7 @@ fun AudioStudioScreen(
               icon = Icons.Outlined.Equalizer,
               checked = dsp.eqEnabled,
               enabled = dsp.dspEnabled,
-              accentActive = IvoryAccent,
+              accentActive = GeminiBlueLight,
               onCheckedChange = onSetEqEnabled,
               switchTestTag = "dsp_eq_switch",
               modifier = Modifier.weight(1f),
@@ -296,8 +355,11 @@ fun AudioStudioScreen(
               modifier =
                 Modifier.clip(RoundedCornerShape(50))
                   .background(DarkObsidianCanvas)
-                  .border(0.75.dp, MonolithHairline, RoundedCornerShape(50))
-                  .clickable(onClick = onResetEqToFlat)
+                  .border(0.5.dp, Color.White.copy(alpha = 0.06f), RoundedCornerShape(50))
+                  .clickable {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onResetEqToFlat()
+                  }
                   .padding(horizontal = 10.dp, vertical = 4.dp)
                   .testTag("eq_reset_flat_button"),
               verticalAlignment = Alignment.CenterVertically,
@@ -327,7 +389,7 @@ fun AudioStudioScreen(
               val isSelected = dsp.activePresetId == preset.id
               val bgColor by
                 animateColorAsState(
-                  targetValue = if (isSelected) IvoryAccent else DarkObsidianSurface,
+                  targetValue = if (isSelected) IvoryAccent else Color(0xFF0B0B0E),
                   animationSpec = tween(200),
                   label = "preset_bg_${preset.id}",
                 )
@@ -342,8 +404,8 @@ fun AudioStudioScreen(
                   targetValue =
                     when {
                       isSelected -> IvoryAccent
-                      preset.isThx360Profile -> MonolithHairlineSelected
-                      else -> MonolithHairline
+                      preset.isThx360Profile -> Color.White.copy(alpha = 0.10f)
+                      else -> Color.White.copy(alpha = 0.055f)
                     },
                   animationSpec = tween(200),
                   label = "preset_border_${preset.id}",
@@ -353,8 +415,11 @@ fun AudioStudioScreen(
                 modifier =
                   Modifier.clip(RoundedCornerShape(50))
                     .background(bgColor)
-                    .border(0.75.dp, borderColor, RoundedCornerShape(50))
-                    .clickable { onSelectPreset(preset) }
+                    .border(0.5.dp, borderColor, RoundedCornerShape(50))
+                    .clickable {
+                      haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                      onSelectPreset(preset)
+                    }
                     .padding(horizontal = 14.dp, vertical = 8.dp)
                     .testTag("eq_preset_${preset.id}"),
                 verticalAlignment = Alignment.CenterVertically,
@@ -365,7 +430,7 @@ fun AudioStudioScreen(
                     text = "360°",
                     fontSize = 9.sp,
                     fontWeight = FontWeight.Bold,
-                    color = if (isSelected) MonolithBlack else RoseQuartz,
+                    color = if (isSelected) MonolithBlack else GeminiBlueLight,
                     maxLines = 1,
                   )
                 }
@@ -474,7 +539,7 @@ fun AudioStudioScreen(
                       Modifier.size(6.dp)
                         .clip(CircleShape)
                         .background(
-                          if (dspTelemetry.isLimiterActive) RoseQuartz
+                          if (dspTelemetry.isLimiterActive) GeminiBlueLight
                           else TitaniumAccent.copy(alpha = 0.55f)
                         )
                   )
@@ -488,7 +553,7 @@ fun AudioStudioScreen(
                       },
                     style = MaterialTheme.typography.bodySmall,
                     fontWeight = if (dspTelemetry.isLimiterActive) FontWeight.Medium else FontWeight.Normal,
-                    color = if (dspTelemetry.isLimiterActive) RoseQuartz else InkSecondary,
+                    color = if (dspTelemetry.isLimiterActive) GeminiBlueLight else InkSecondary,
                     maxLines = 1,
                   )
                 }
@@ -525,7 +590,7 @@ fun AudioStudioScreen(
                   Icon(
                     imageVector = Icons.Outlined.Shield,
                     contentDescription = null,
-                    tint = if (dspTelemetry.isLimiterActive) RoseQuartz else InkPrimary,
+                    tint = if (dspTelemetry.isLimiterActive) GeminiBlueLight else InkPrimary,
                     modifier = Modifier.size(19.dp),
                   )
                 }
@@ -552,7 +617,7 @@ fun AudioStudioScreen(
                   text = String.format(Locale.US, "%+.1f dB", dsp.preAmpDb),
                   style = MaterialTheme.typography.bodySmall,
                   fontWeight = FontWeight.Medium,
-                  color = if (dsp.preAmpDb > 0.1f) RoseQuartz else InkPrimary,
+                  color = if (dsp.preAmpDb > 0.1f) GeminiBlueLight else InkPrimary,
                 )
               }
 
@@ -564,7 +629,7 @@ fun AudioStudioScreen(
                   val stepped = (raw * 2f).roundToInt() / 2f
                   onSetPreAmpDb(stepped.coerceIn(-12.0f, 6.0f))
                 },
-                accentColor = RoseQuartz,
+                accentColor = GeminiBlueLight,
                 modifier = Modifier.testTag("preamp_slider"),
               )
 
@@ -706,7 +771,10 @@ fun AudioStudioScreen(
                           color = if (isSelected && pillEnabled) IvoryAccent else MonolithHairline,
                           shape = RoundedCornerShape(10.dp),
                         )
-                        .clickable(enabled = pillEnabled) { onSetSpatialMode(mode) }
+                        .clickable(enabled = pillEnabled) {
+                          haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                          onSetSpatialMode(mode)
+                        }
                         .padding(vertical = 8.dp)
                         .testTag("spatial_mode_${mode.id}"),
                     contentAlignment = Alignment.Center,
@@ -1063,7 +1131,7 @@ private fun AudioOutputDeviceChip(
     Icon(
       imageVector = icon,
       contentDescription = "Dispositivo de salida activo",
-      tint = if (device.isAutoProfileActive) RoseQuartz else TitaniumAccent,
+      tint = if (device.isAutoProfileActive) GeminiBlueLight else TitaniumAccent,
       modifier = Modifier.size(15.dp),
     )
     Text(
@@ -1079,7 +1147,7 @@ private fun AudioOutputDeviceChip(
         modifier =
           Modifier.size(5.dp)
             .clip(CircleShape)
-            .background(RoseQuartz)
+            .background(GeminiBlueLight)
       )
     }
   }
@@ -1089,7 +1157,7 @@ private fun AudioOutputDeviceChip(
 private fun monolithSwitchColors() =
   SwitchDefaults.colors(
     checkedThumbColor = MonolithBlack,
-    checkedTrackColor = IvoryAccent,
+    checkedTrackColor = GeminiBlueLight,
     uncheckedThumbColor = InkSecondary,
     uncheckedTrackColor = DarkObsidianCanvas,
     uncheckedBorderColor = MonolithHairline,
@@ -1177,3 +1245,178 @@ internal fun cleanPresetDescription(presetId: String): String =
       "Ajuste personalizado en el ecualizador de 10 bandas."
     else -> "Perfil acústico personalizado."
   }
+
+@Composable
+private fun SystemAudioEnhancementTipCard(
+  onOpenSystemAudio: () -> Unit,
+  onDismiss: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val cardShape = RoundedCornerShape(14.dp)
+  Row(
+    modifier =
+      modifier
+        .fillMaxWidth()
+        .clip(cardShape)
+        .background(DarkObsidianSurface)
+        .border(0.75.dp, GeminiBlueBorderSubtle, cardShape)
+        .padding(start = 12.dp, end = 6.dp, top = 10.dp, bottom = 10.dp)
+        .testTag("dsp_system_audio_tip_card"),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(10.dp),
+  ) {
+    Box(
+      modifier =
+        Modifier.size(30.dp)
+          .clip(CircleShape)
+          .background(DarkObsidianCanvas)
+          .border(0.75.dp, GeminiBlueBorderSubtle, CircleShape),
+      contentAlignment = Alignment.Center,
+    ) {
+      Icon(
+        imageVector = Icons.Outlined.Tune,
+        contentDescription = null,
+        tint = GeminiBlueLight,
+        modifier = Modifier.size(15.dp),
+      )
+    }
+
+    Column(
+      modifier = Modifier.weight(1f),
+      verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+      Text(
+        text =
+          "Para sentir al máximo THX, 360°, 3D y Epicentro, desactiva Dolby Atmos o mejoras de audio del sistema.",
+        style = MaterialTheme.typography.bodySmall,
+        color = InkSecondary,
+        lineHeight = 15.5.sp,
+      )
+      Box(
+        modifier =
+          Modifier.clip(RoundedCornerShape(50))
+            .background(DarkObsidianCanvas)
+            .border(0.75.dp, GeminiBlueBorderSubtle, RoundedCornerShape(50))
+            .clickable(onClick = onOpenSystemAudio)
+            .padding(horizontal = 10.dp, vertical = 4.dp)
+            .testTag("dsp_open_system_audio_button"),
+      ) {
+        Text(
+          text = "Ajustes de audio",
+          style = MaterialTheme.typography.labelSmall,
+          fontWeight = FontWeight.Medium,
+          color = GeminiBlueLight,
+          maxLines = 1,
+        )
+      }
+    }
+
+    Box(
+      modifier =
+        Modifier.size(30.dp)
+          .clip(CircleShape)
+          .clickable(onClick = onDismiss)
+          .testTag("dsp_dismiss_system_audio_tip"),
+      contentAlignment = Alignment.Center,
+    ) {
+      Icon(
+        imageVector = Icons.Filled.Close,
+        contentDescription = "Cerrar recomendación",
+        tint = InkTertiary,
+        modifier = Modifier.size(15.dp),
+      )
+    }
+  }
+}
+
+/**
+ * Comparador segmentado A/B en Estudio DSP para alternar al instante entre el motor activo
+ * (`THX`, `360°`, `3D`, `Auditorio`, `EQ 10B`) y la señal plana (`Bypass`).
+ */
+@Composable
+private fun DspAbComparatorBar(
+  dspEnabled: Boolean,
+  activeModeLabel: String,
+  onSelectDspEnabled: (Boolean) -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  Row(
+    modifier =
+      modifier
+        .fillMaxWidth()
+        .clip(RoundedCornerShape(16.dp))
+        .background(DarkObsidianSurface)
+        .border(0.75.dp, MonolithHairline, RoundedCornerShape(16.dp))
+        .padding(4.dp)
+        .testTag("studio_dsp_ab_bar"),
+    horizontalArrangement = Arrangement.spacedBy(4.dp),
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
+    Row(
+      modifier =
+        Modifier.weight(1f)
+          .clip(RoundedCornerShape(12.dp))
+          .background(if (dspEnabled) GeminiBlue.copy(alpha = 0.22f) else Color.Transparent)
+          .border(
+            width = if (dspEnabled) 0.75.dp else 0.dp,
+            color = if (dspEnabled) GeminiBlueLight.copy(alpha = 0.58f) else Color.Transparent,
+            shape = RoundedCornerShape(12.dp),
+          )
+          .clickable { onSelectDspEnabled(true) }
+          .padding(horizontal = 10.dp, vertical = 10.dp)
+          .testTag("studio_dsp_ab_active"),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.Center,
+    ) {
+      Box(
+        modifier =
+          Modifier.size(6.dp)
+            .clip(CircleShape)
+            .background(if (dspEnabled) GeminiBlueLight else InkTertiary)
+      )
+      Spacer(modifier = Modifier.width(6.dp))
+      Text(
+        text = "A · DSP ($activeModeLabel)",
+        style = MaterialTheme.typography.labelMedium,
+        fontWeight = if (dspEnabled) FontWeight.SemiBold else FontWeight.Medium,
+        color = if (dspEnabled) IvoryAccent else InkSecondary,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+      )
+    }
+
+    Row(
+      modifier =
+        Modifier.weight(1f)
+          .clip(RoundedCornerShape(12.dp))
+          .background(if (!dspEnabled) MonolithSurfaceActive else Color.Transparent)
+          .border(
+            width = if (!dspEnabled) 0.75.dp else 0.dp,
+            color = if (!dspEnabled) MonolithHairlineSelected else Color.Transparent,
+            shape = RoundedCornerShape(12.dp),
+          )
+          .clickable { onSelectDspEnabled(false) }
+          .padding(horizontal = 10.dp, vertical = 10.dp)
+          .testTag("studio_dsp_ab_bypass"),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.Center,
+    ) {
+      Box(
+        modifier =
+          Modifier.size(6.dp)
+            .clip(CircleShape)
+            .background(if (!dspEnabled) TitaniumAccent else InkTertiary)
+      )
+      Spacer(modifier = Modifier.width(6.dp))
+      Text(
+        text = "B · Bypass Plano",
+        style = MaterialTheme.typography.labelMedium,
+        fontWeight = if (!dspEnabled) FontWeight.SemiBold else FontWeight.Medium,
+        color = if (!dspEnabled) IvoryAccent else InkSecondary,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+      )
+    }
+  }
+}
+

@@ -208,7 +208,7 @@ fun TrackArtwork(
       ) {
         AnimatedEqualizerBars(
           isPlaying = isPlaying,
-          barColor = IvoryAccent,
+          barColor = com.example.ui.theme.GeminiBlueLight,
           staticVisualMode = staticVisualMode,
         )
       }

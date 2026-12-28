@@ -58,7 +58,7 @@ import com.example.ui.theme.MonolithBlack
 import com.example.ui.theme.MonolithHairline
 import com.example.ui.theme.MonolithHairlineSelected
 import com.example.ui.theme.MonolithSurfaceActive
-import com.example.ui.theme.RoseQuartz
+import com.example.ui.theme.GeminiBlueLight
 import com.example.ui.theme.SectionOverlineStyle
 import com.example.ui.theme.TitaniumAccent
 import java.util.Locale
@@ -135,7 +135,7 @@ fun LibrarySourceSegmentedControl(
             modifier =
               Modifier.size(5.dp)
                 .clip(CircleShape)
-                .background(if (selected) MonolithBlack.copy(alpha = 0.55f) else RoseQuartz)
+                .background(if (selected) MonolithBlack.copy(alpha = 0.55f) else GeminiBlueLight)
           )
         }
       }
@@ -251,7 +251,7 @@ fun AudiusStreamingContent(
         )
         if (streamingState.isLoading) {
           CircularProgressIndicator(
-            color = RoseQuartz,
+            color = GeminiBlueLight,
             strokeWidth = 1.6.dp,
             modifier = Modifier.size(14.dp),
           )
@@ -285,7 +285,7 @@ fun AudiusStreamingContent(
             fontFamily = FontFamily.SansSerif,
             fontWeight = FontWeight.SemiBold,
             fontSize = 12.sp,
-            color = RoseQuartz,
+            color = GeminiBlueLight,
           )
         }
       }
@@ -375,7 +375,7 @@ private fun AudiusTrackCard(
           verticalAlignment = Alignment.CenterVertically,
           horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-          Box(modifier = Modifier.size(4.dp).clip(CircleShape).background(RoseQuartz))
+          Box(modifier = Modifier.size(4.dp).clip(CircleShape).background(GeminiBlueLight))
           Text(
             text = "320 kbps · Stream",
             fontFamily = FontFamily.SansSerif,
@@ -408,7 +408,7 @@ private fun AudiusTrackCard(
           if (track.isFavorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
         contentDescription =
           if (track.isFavorite) "Quitar de favoritos" else "Guardar en favoritos",
-        tint = if (track.isFavorite) RoseQuartz else InkSectionLabel,
+        tint = if (track.isFavorite) GeminiBlueLight else InkSectionLabel,
         modifier = Modifier.size(19.dp),
       )
     }

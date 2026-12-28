@@ -224,15 +224,20 @@ data class PlaybackUiState(
 
 data class UserProfile(
   val isSignedIn: Boolean = false,
+  val uid: String = "",
   val userName: String = "",
   val userEmail: String = "",
-  val provider: String = "local",
+  val photoUrl: String? = null,
+  val provider: String = "guest",
 ) {
   val initial: String
     get() =
       userName.trim().firstOrNull()?.uppercase()
         ?: userEmail.trim().firstOrNull()?.uppercase()
-        ?: "P"
+        ?: "M"
+
+  val shortFirstName: String?
+    get() = userName.trim().split(Regex("\\s+")).firstOrNull()?.take(24)?.takeIf { it.isNotBlank() }
 }
 
 data class StreamingUiState(

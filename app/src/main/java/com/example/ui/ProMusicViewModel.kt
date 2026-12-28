@@ -1,6 +1,8 @@
 package com.example.ui
 
 import android.app.Application
+import android.content.Context
+import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.BuildConfig
@@ -18,6 +20,7 @@ import com.example.data.ai.GeminiExecutionPolicy
 import com.example.data.ai.GeminiInteractionsClient
 import com.example.data.ai.GeminiLongTaskModel
 import com.example.data.ai.GeminiToolCall
+import com.example.data.ai.GeminiUserPersonalizationContext
 import com.example.data.ai.LocalTrackHint
 import com.example.data.ai.ViernesHybridRouter
 import com.example.data.ai.ViernesLocalPreset
@@ -28,6 +31,16 @@ import com.example.data.local.ProMusicDatabase
 import com.example.data.local.SettingsDataStore
 import com.example.data.streaming.AudiusDiagnostics
 import com.example.data.streaming.AudiusRepository
+import com.example.data.sync.CloudAudioSnapshot
+import com.example.data.sync.CloudLibrarySnapshot
+import com.example.data.sync.CloudPlaylistRef
+import com.example.data.sync.CloudSyncOutcome
+import com.example.data.sync.CloudSyncRepository
+import com.example.data.sync.CloudSyncState
+import com.example.data.sync.CloudSyncStatus
+import com.example.data.sync.CloudUiPreferencesSnapshot
+import com.example.data.sync.GoogleAuthManager
+import com.example.data.sync.UserCloudBackup
 import com.example.model.AudioOutputDeviceInfo
 import com.example.model.DspSettings
 import com.example.model.EqPreset
@@ -49,6 +62,7 @@ import com.example.model.VisualizerMode
 import com.example.model.WinampSkin
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -90,6 +104,8 @@ data class ProMusicUiState(
   val isOnboardingLoaded: Boolean = false,
   val invertHorizontalSwipe: Boolean = false,
   val floatingBubbleEnabled: Boolean = false,
+  val cloudSync: CloudSyncState = CloudSyncState(),
+  val recentAudiusSearches: List<String> = emptyList(),
 )
 
 class ProMusicViewModel(application: Application) : AndroidViewModel(application) {
@@ -104,6 +120,8 @@ class ProMusicViewModel(application: Application) : AndroidViewModel(application
   private val geminiAgentService = GeminiAudioAgentService(interactionsClient = geminiInteractionsClient)
   private val viernesHybridRouter = ViernesHybridRouter(geminiAgentService = geminiAgentService)
   private val settingsStore = SettingsDataStore(application)
+  private val googleAuthManager = GoogleAuthManager(application)
+  private val cloudSyncRepository = CloudSyncRepository(application)
   private val dspController = DspController.getInstance(application)
   private val audioOutputManager = AudioOutputProfileManager(application)
 
@@ -131,7 +149,10 @@ class ProMusicViewModel(application: Application) : AndroidViewModel(application
   private val directStreamingStore = DirectAudiusStreamingStore(audiusRepository, viewModelScope)
   private val streamingTrackCache = MutableStateFlow<Map<String, Track>>(emptyMap())
   private val viernesAiState = MutableStateFlow(ViernesAiUiState())
+  private val cloudSyncStatusState = MutableStateFlow(CloudSyncStatus.GUEST)
+  private val cloudSyncErrorState = MutableStateFlow<String?>(null)
   private var viernesAiJob: Job? = null
+  private var cloudSyncJob: Job? = null
   @Volatile private var isRestoringDeviceProfile: Boolean = false
   private var lastObservedDeviceKey: String? = null
 
@@ -168,18 +189,57 @@ class ProMusicViewModel(application: Application) : AndroidViewModel(application
       ViernesAiBundle(keyStatus, aiUi, outputDevice, sessionId)
     }
 
+  private val cloudSyncBundleFlow =
+    combine(
+      settingsStore.userProfile,
+      cloudSyncStatusState,
+      cloudSyncErrorState,
+      settingsStore.lastCloudSyncAt,
+      settingsStore.aiPersonalizationEnabled,
+      settingsStore.recentAudiusSearches,
+    ) { values ->
+      val profile = values[0] as UserProfile
+      val rawStatus = values[1] as CloudSyncStatus
+      val errMsg = values[2] as String?
+      val lastSyncAt = values[3] as Long?
+      val aiPersonalization = values[4] as Boolean
+      @Suppress("UNCHECKED_CAST")
+      val recentSearches = values[5] as List<String>
+      val effectiveStatus =
+        if (!profile.isSignedIn) {
+          CloudSyncStatus.GUEST
+        } else if (rawStatus == CloudSyncStatus.GUEST) {
+          if (lastSyncAt != null) CloudSyncStatus.SYNCED else CloudSyncStatus.IDLE
+        } else {
+          rawStatus
+        }
+      CloudSyncBundle(
+        syncState =
+          CloudSyncState(
+            status = effectiveStatus,
+            lastSyncedAtMs = lastSyncAt,
+            errorMessage = errMsg,
+            aiPersonalizationEnabled = aiPersonalization,
+          ),
+        recentAudiusSearches = recentSearches,
+      )
+    }
+
   private val uiPreferencesBundleFlow =
     combine(
       settingsStore.staticVisualMode,
       settingsStore.hasSeenWelcomeOnboarding,
       settingsStore.invertHorizontalSwipe,
       settingsStore.floatingBubbleEnabled,
-    ) { staticVisual, hasSeenOnboarding, invertSwipe, bubbleEnabled ->
+      cloudSyncBundleFlow,
+    ) { staticVisual, hasSeenOnboarding, invertSwipe, bubbleEnabled, cloudBundle ->
       UiPreferencesBundle(
         staticVisualMode = staticVisual,
         hasSeenWelcomeOnboarding = hasSeenOnboarding,
         invertHorizontalSwipe = invertSwipe,
         floatingBubbleEnabled = bubbleEnabled,
+        cloudSync = cloudBundle.syncState,
+        recentAudiusSearches = cloudBundle.recentAudiusSearches,
       )
     }
 
@@ -197,11 +257,18 @@ class ProMusicViewModel(application: Application) : AndroidViewModel(application
     val audioSessionId: Int,
   )
 
+  private data class CloudSyncBundle(
+    val syncState: CloudSyncState,
+    val recentAudiusSearches: List<String>,
+  )
+
   private data class UiPreferencesBundle(
     val staticVisualMode: Boolean,
     val hasSeenWelcomeOnboarding: Boolean,
     val invertHorizontalSwipe: Boolean,
     val floatingBubbleEnabled: Boolean,
+    val cloudSync: CloudSyncState,
+    val recentAudiusSearches: List<String>,
   )
 
   val uiState: StateFlow<ProMusicUiState> =
@@ -360,6 +427,8 @@ class ProMusicViewModel(application: Application) : AndroidViewModel(application
           isOnboardingLoaded = true,
           invertHorizontalSwipe = uiPrefs.invertHorizontalSwipe,
           floatingBubbleEnabled = uiPrefs.floatingBubbleEnabled,
+          cloudSync = uiPrefs.cloudSync,
+          recentAudiusSearches = uiPrefs.recentAudiusSearches,
         )
       }
       .stateIn(
@@ -371,6 +440,20 @@ class ProMusicViewModel(application: Application) : AndroidViewModel(application
   init {
     playbackController.connect()
     audioOutputManager.start()
+    viewModelScope.launch {
+      // Restauración silenciosa Local-First: nunca bloquea arranque ni reproducción en modo invitado
+      val activeGoogleProfile = googleAuthManager.currentSignedInProfile()
+      if (activeGoogleProfile != null) {
+        settingsStore.signInUser(
+          name = activeGoogleProfile.userName,
+          email = activeGoogleProfile.userEmail,
+          provider = "google",
+          uid = activeGoogleProfile.uid,
+          photoUrl = activeGoogleProfile.photoUrl,
+        )
+        scheduleBackgroundCloudSync(delayMs = 1_500L)
+      }
+    }
     viewModelScope.launch {
       settingsStore.dspSettings.collect { settings ->
         offlineModeState.value = settings.offlineModeEnabled
@@ -460,6 +543,13 @@ class ProMusicViewModel(application: Application) : AndroidViewModel(application
 
   fun onSearchSubmit() {
     if (librarySourceMode.value == LibrarySourceMode.STREAMING && !offlineModeState.value) {
+      val query = directStreamingStore.searchQuery.value.trim()
+      if (query.length >= 2) {
+        viewModelScope.launch {
+          settingsStore.recordRecentAudiusSearch(query)
+          scheduleBackgroundCloudSync(delayMs = 2_500L)
+        }
+      }
       directStreamingStore.submitSearchNow()
     }
   }
@@ -661,6 +751,24 @@ class ProMusicViewModel(application: Application) : AndroidViewModel(application
     }
   }
 
+  fun updateTrackCustomArtwork(track: Track, sourceUri: Uri) {
+    viewModelScope.launch {
+      val savedUri = repository.saveTrackCustomArtwork(track, sourceUri)
+      if (savedUri != null) {
+        showBanner("Portada actualizada")
+      } else {
+        showBanner("No se pudo cargar la imagen seleccionada")
+      }
+    }
+  }
+
+  fun clearTrackCustomArtwork(track: Track) {
+    viewModelScope.launch {
+      repository.clearTrackCustomArtwork(track)
+      showBanner("Portada original restaurada")
+    }
+  }
+
   fun addStreamStation(name: String, url: String, genre: String) {
     viewModelScope.launch {
       repository.addStreamStation(name, url, genre)
@@ -684,7 +792,9 @@ class ProMusicViewModel(application: Application) : AndroidViewModel(application
     if (isRestoringDeviceProfile) return
     val activeDevice = audioOutputManager.activeDevice.value
     settingsStore.saveDeviceAcousticProfile(activeDevice, updatedSettings)
+    settingsStore.touchLocalBackupTimestamp()
     audioOutputManager.markAutoProfileActive(true)
+    scheduleBackgroundCloudSync(delayMs = 3_000L)
   }
 
   fun setDspEnabled(enabled: Boolean) {
@@ -925,7 +1035,7 @@ class ProMusicViewModel(application: Application) : AndroidViewModel(application
     }
   }
 
-  // Perfil de usuario opcional (DataStore)
+  // Perfil de usuario opcional (Local-First + Google Sign-In + Cloud Firestore)
   fun signInProfile(name: String, email: String, provider: String = "local") {
     val cleanName = name.trim()
     val cleanEmail = email.trim()
@@ -936,10 +1046,147 @@ class ProMusicViewModel(application: Application) : AndroidViewModel(application
     }
   }
 
+  fun signInWithGoogle(activityContext: Context) {
+    viewModelScope.launch {
+      cloudSyncStatusState.value = CloudSyncStatus.SYNCING
+      cloudSyncErrorState.value = null
+      val result = googleAuthManager.signInWithGoogle(activityContext)
+      result
+        .onSuccess { profile ->
+          settingsStore.signInUser(
+            name = profile.userName,
+            email = profile.userEmail,
+            provider = "google",
+            uid = profile.uid,
+            photoUrl = profile.photoUrl,
+          )
+          showBanner("Sesión iniciada con Google como ${profile.userName}")
+          performCloudSyncInternal(explicitUserAction = false)
+        }
+        .onFailure { err ->
+          cloudSyncStatusState.value = CloudSyncStatus.GUEST
+          val msg = err.message ?: "No se pudo iniciar sesión con Google."
+          cloudSyncErrorState.value = msg
+          showBanner(msg)
+        }
+    }
+  }
+
+  fun setAiPersonalizationEnabled(enabled: Boolean) {
+    viewModelScope.launch {
+      settingsStore.setAiPersonalizationEnabled(enabled)
+      scheduleBackgroundCloudSync(delayMs = 1_500L)
+    }
+  }
+
+  fun syncCloudBackupNow() {
+    viewModelScope.launch {
+      performCloudSyncInternal(explicitUserAction = true)
+    }
+  }
+
   fun signOutProfile() {
     viewModelScope.launch {
+      cloudSyncJob?.cancel()
+      googleAuthManager.signOut(getApplication())
       settingsStore.signOutUser()
-      showBanner("Sesión cerrada")
+      cloudSyncStatusState.value = CloudSyncStatus.GUEST
+      cloudSyncErrorState.value = null
+      showBanner("Sesión cerrada · Modo invitado activo")
+    }
+  }
+
+  private fun scheduleBackgroundCloudSync(delayMs: Long = 2_000L) {
+    cloudSyncJob?.cancel()
+    cloudSyncJob =
+      viewModelScope.launch {
+        delay(delayMs)
+        val profile = settingsStore.userProfile.first()
+        if (profile.isSignedIn && profile.uid.isNotBlank()) {
+          performCloudSyncInternal(explicitUserAction = false)
+        }
+      }
+  }
+
+  private suspend fun buildLocalCloudBackupSnapshot(profile: UserProfile): UserCloudBackup {
+    val state = uiState.value
+    val dsp = settingsStore.dspSettings.first()
+    val staticVisual = settingsStore.staticVisualMode.first()
+    val aiPersonalization = settingsStore.aiPersonalizationEnabled.first()
+    val recentSearches = settingsStore.recentAudiusSearches.first()
+    val favoriteIds = repository.favoriteTrackIds.first().toList()
+    val playlists = state.playlists.map(CloudPlaylistRef::fromSummary)
+    val localUpdatedAt = settingsStore.localBackupUpdatedAt.first().takeIf { it > 0L } ?: System.currentTimeMillis()
+    return UserCloudBackup(
+      uid = profile.uid,
+      displayName = profile.userName,
+      updatedAt = localUpdatedAt,
+      audio = CloudAudioSnapshot.fromDspSettings(dsp),
+      library =
+        CloudLibrarySnapshot(
+          favoriteTrackIds = favoriteIds,
+          playlists = playlists,
+        ),
+      uiPreferences =
+        CloudUiPreferencesSnapshot(
+          staticVisualMode = staticVisual,
+          aiPersonalizationEnabled = aiPersonalization,
+        ),
+      recentAudiusSearches = recentSearches,
+    )
+  }
+
+  private suspend fun performCloudSyncInternal(explicitUserAction: Boolean) {
+    val profile = settingsStore.userProfile.first()
+    if (!profile.isSignedIn || profile.uid.isBlank()) {
+      cloudSyncStatusState.value = CloudSyncStatus.GUEST
+      if (explicitUserAction) {
+        showBanner("Inicia sesión con Google para sincronizar tu respaldo.")
+      }
+      return
+    }
+    if (offlineModeState.value) {
+      cloudSyncStatusState.value = CloudSyncStatus.OFFLINE
+      if (explicitUserAction) {
+        showBanner("Modo sin conexión activo · Tus datos siguen guardados localmente.")
+      }
+      return
+    }
+
+    cloudSyncStatusState.value = CloudSyncStatus.SYNCING
+    cloudSyncErrorState.value = null
+    val localSnapshot = buildLocalCloudBackupSnapshot(profile)
+    when (val outcome = cloudSyncRepository.syncUserBackup(localSnapshot)) {
+      is CloudSyncOutcome.RestoredFromCloud -> {
+        settingsStore.applyCloudBackupSnapshot(outcome.backup)
+        settingsStore.setLastCloudSyncAt(outcome.syncedAtMs)
+        cloudSyncStatusState.value = CloudSyncStatus.SYNCED
+        if (explicitUserAction) {
+          showBanner("Respaldo restaurado desde Cloud Firestore")
+        }
+      }
+      is CloudSyncOutcome.UploadedToCloud -> {
+        settingsStore.setLastCloudSyncAt(outcome.syncedAtMs)
+        cloudSyncStatusState.value = CloudSyncStatus.SYNCED
+        if (explicitUserAction) {
+          showBanner("Respaldo sincronizado en la nube")
+        }
+      }
+      is CloudSyncOutcome.Offline -> {
+        cloudSyncStatusState.value = CloudSyncStatus.OFFLINE
+        cloudSyncErrorState.value = outcome.reason
+        if (explicitUserAction) showBanner(outcome.reason)
+      }
+      is CloudSyncOutcome.Unavailable -> {
+        cloudSyncStatusState.value = CloudSyncStatus.IDLE
+        cloudSyncErrorState.value = outcome.reason
+        if (explicitUserAction) showBanner(outcome.reason)
+      }
+      is CloudSyncOutcome.Error -> {
+        cloudSyncStatusState.value = CloudSyncStatus.ERROR
+        cloudSyncErrorState.value = outcome.message
+        if (explicitUserAction) showBanner(outcome.message)
+      }
     }
   }
 
@@ -1061,6 +1308,23 @@ class ProMusicViewModel(application: Application) : AndroidViewModel(application
               )
             }
 
+        // Inyectar contexto de perfil SOLO si el usuario tiene sesión iniciada y activó "Personalización de IA"
+        val userPersonalization =
+          if (stateSnapshot.userProfile.isSignedIn && stateSnapshot.cloudSync.aiPersonalizationEnabled) {
+            val presetLabel =
+              stateSnapshot.eqPresets
+                .firstOrNull { it.id == stateSnapshot.dspSettings.activePresetId }
+                ?.name
+                ?: stateSnapshot.dspSettings.activePresetId
+            GeminiUserPersonalizationContext(
+              shortName = stateSnapshot.userProfile.shortFirstName,
+              preferredEqPreset = "$presetLabel (${stateSnapshot.dspSettings.spatialMode.label})",
+              recentAudiusSearches = stateSnapshot.recentAudiusSearches,
+            )
+          } else {
+            null
+          }
+
         val agentContext =
           GeminiAudioAgentContext(
             currentTrackTitle = currentTrack?.title,
@@ -1078,6 +1342,7 @@ class ProMusicViewModel(application: Application) : AndroidViewModel(application
             autoPreAmpEnabled = stateSnapshot.dspSettings.autoPreAmpEnabled,
             limiterActive = liveTelemetry.isLimiterActive,
             gainReductionDb = liveTelemetry.gainReductionDb,
+            userPersonalization = userPersonalization,
           )
 
         val responseResult =
@@ -1205,6 +1470,8 @@ class ProMusicViewModel(application: Application) : AndroidViewModel(application
     if (offlineModeState.value) {
       return null to "El modo sin red está activo; vuelve en línea para buscar en Audius."
     }
+    settingsStore.recordRecentAudiusSearch(call.query)
+    scheduleBackgroundCloudSync(delayMs = 3_000L)
 
     val result = audiusRepository.searchTracks(call.query)
     return result.fold(

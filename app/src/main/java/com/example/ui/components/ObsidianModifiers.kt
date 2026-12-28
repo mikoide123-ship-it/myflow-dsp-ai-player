@@ -38,6 +38,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
+import com.example.ui.theme.GeminiBlue
+import com.example.ui.theme.GeminiBlueLight
 import com.example.ui.theme.RoseHighlight
 import com.example.ui.theme.RoseQuartz
 
@@ -85,6 +87,8 @@ fun Modifier.obsidianContourShimmer(
   intensity: Float = 1f,
   durationMillis: Int = 6500,
   enabled: Boolean = true,
+  accentColor: Color = GeminiBlue,
+  highlightColor: Color = GeminiBlueLight,
 ): Modifier = composed {
   val lifecycleState by rememberLifecycleState()
   val isStaticVisualMode = LocalStaticVisualMode.current
@@ -140,18 +144,18 @@ fun Modifier.obsidianContourShimmer(
       intArrayOf(
         Color.Transparent.toArgb(),
         Color.Transparent.toArgb(),
-        RoseQuartz.copy(alpha = 0.14f).toArgb(),
-        RoseQuartz.copy(alpha = 0.24f).toArgb(),
-        RoseQuartz.copy(alpha = 0.14f).toArgb(),
+        accentColor.copy(alpha = 0.16f).toArgb(),
+        accentColor.copy(alpha = 0.28f).toArgb(),
+        accentColor.copy(alpha = 0.16f).toArgb(),
         Color.Transparent.toArgb(),
       )
     val coreColors =
       intArrayOf(
         Color.Transparent.toArgb(),
         Color.Transparent.toArgb(),
-        RoseQuartz.copy(alpha = 0.48f).toArgb(),
-        RoseHighlight.copy(alpha = 0.84f).toArgb(),
-        RoseQuartz.copy(alpha = 0.48f).toArgb(),
+        accentColor.copy(alpha = 0.54f).toArgb(),
+        highlightColor.copy(alpha = 0.88f).toArgb(),
+        accentColor.copy(alpha = 0.54f).toArgb(),
         Color.Transparent.toArgb(),
       )
 
@@ -224,6 +228,38 @@ fun RoseQuartzLiveDot(
     )
     Box(
       modifier = Modifier.size(dotSize).clip(CircleShape).background(RoseQuartz)
+    )
+  }
+}
+
+/**
+ * Micro-indicador de estado activo en Azul Gemini con halo radial suave.
+ */
+@Composable
+fun GeminiLiveDot(
+  dotSize: Dp = 5.dp,
+  haloSize: Dp = 14.dp,
+  modifier: Modifier = Modifier,
+) {
+  val haloBrush =
+    remember {
+      Brush.radialGradient(colors = listOf(GeminiBlue.copy(alpha = 0.28f), Color.Transparent))
+    }
+
+  Box(
+    modifier = modifier.size(haloSize),
+    contentAlignment = Alignment.Center,
+  ) {
+    Box(
+      modifier =
+        Modifier.size(haloSize)
+          .background(
+            brush = haloBrush,
+            shape = CircleShape,
+          )
+    )
+    Box(
+      modifier = Modifier.size(dotSize).clip(CircleShape).background(GeminiBlueLight)
     )
   }
 }

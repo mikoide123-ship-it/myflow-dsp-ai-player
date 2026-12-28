@@ -97,6 +97,8 @@ import com.example.ui.screens.AudioStudioScreen
 import com.example.ui.screens.LibraryScreen
 import com.example.ui.screens.NowPlayingScreen
 import com.example.ui.screens.ViernesScreen
+import com.example.ui.theme.GeminiBlueBorderSubtle
+import com.example.ui.theme.GeminiBlueLight
 import com.example.ui.theme.InkNavInactive
 import com.example.ui.theme.InkPrimary
 import com.example.ui.theme.MonolithBlack
@@ -104,8 +106,8 @@ import com.example.ui.theme.MonolithBottomBar
 import com.example.ui.theme.MonolithHairline
 import com.example.ui.theme.MonolithSurface
 import com.example.ui.theme.MonolithSurfaceActive
+import com.example.ui.theme.ObsidianGlassSurface
 import com.example.ui.theme.ProMusicTheme
-import com.example.ui.theme.RoseQuartz
 
 class MainActivity : ComponentActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
@@ -276,7 +278,7 @@ fun ProMusicApp(viewModel: ProMusicViewModel = viewModel()) {
               },
               colors =
                 NavigationRailItemDefaults.colors(
-                  selectedIconColor = InkPrimary,
+                  selectedIconColor = GeminiBlueLight,
                   selectedTextColor = InkPrimary,
                   indicatorColor = Color.Transparent,
                   unselectedIconColor = InkNavInactive,
@@ -301,10 +303,10 @@ fun ProMusicApp(viewModel: ProMusicViewModel = viewModel()) {
           ) { data ->
             Snackbar(
               snackbarData = data,
-              containerColor = MonolithSurfaceActive,
+              containerColor = ObsidianGlassSurface,
               contentColor = InkPrimary,
               shape = RoundedCornerShape(12.dp),
-              modifier = Modifier.border(0.75.dp, MonolithHairline, RoundedCornerShape(12.dp)),
+              modifier = Modifier.border(0.75.dp, GeminiBlueBorderSubtle, RoundedCornerShape(12.dp)),
             )
           }
         },
@@ -339,6 +341,8 @@ fun ProMusicApp(viewModel: ProMusicViewModel = viewModel()) {
                 onOpenSettings = { showSettingsAboutSheet = true },
                 onSignInProfile = viewModel::signInProfile,
                 onSignOutProfile = viewModel::signOutProfile,
+                onUpdateTrackArtwork = viewModel::updateTrackCustomArtwork,
+                onClearTrackArtwork = viewModel::clearTrackCustomArtwork,
               )
             }
 
@@ -370,6 +374,10 @@ fun ProMusicApp(viewModel: ProMusicViewModel = viewModel()) {
                   collapsePlayer()
                 },
                 onOpenSettings = { showSettingsAboutSheet = true },
+                onOpenViernesAiOverlay = { showViernesAiSheet = true },
+                onUpdateTrackArtwork = viewModel::updateTrackCustomArtwork,
+                onClearTrackArtwork = viewModel::clearTrackCustomArtwork,
+                onSetDspEnabled = viewModel::setDspEnabled,
               )
             }
 
@@ -433,6 +441,8 @@ fun ProMusicApp(viewModel: ProMusicViewModel = viewModel()) {
                 ViernesAiFloatingPill(
                   isProcessing = uiState.viernesAi.isProcessing,
                   onClick = { showViernesAiSheet = true },
+                  geminiDiagnostics = geminiDiagnostics,
+                  staticVisualMode = uiState.staticVisualMode,
                 )
               }
 
@@ -475,6 +485,10 @@ fun ProMusicApp(viewModel: ProMusicViewModel = viewModel()) {
                 showSettingsAboutSheet = true
               },
               onDismiss = { showViernesAiSheet = false },
+              geminiDiagnostics = geminiDiagnostics,
+              dspSettings = uiState.dspSettings,
+              eqPresets = uiState.eqPresets,
+              staticVisualMode = uiState.staticVisualMode,
             )
           }
 
@@ -486,6 +500,8 @@ fun ProMusicApp(viewModel: ProMusicViewModel = viewModel()) {
               staticVisualMode = uiState.staticVisualMode,
               invertHorizontalSwipe = uiState.invertHorizontalSwipe,
               floatingBubbleEnabled = uiState.floatingBubbleEnabled,
+              userProfile = uiState.userProfile,
+              cloudSync = uiState.cloudSync,
               audiusDiagnostics = audiusDiagnostics,
               geminiDiagnostics = geminiDiagnostics,
               audioOutputDevice = uiState.audioOutputDevice,
@@ -498,6 +514,10 @@ fun ProMusicApp(viewModel: ProMusicViewModel = viewModel()) {
               onSetStaticVisualMode = viewModel::setStaticVisualMode,
               onSetInvertHorizontalSwipe = viewModel::setInvertHorizontalSwipe,
               onSetFloatingBubbleEnabled = viewModel::setFloatingBubbleEnabled,
+              onSignInWithGoogle = { viewModel.signInWithGoogle(context) },
+              onSyncCloudNow = viewModel::syncCloudBackupNow,
+              onSetAiPersonalizationEnabled = viewModel::setAiPersonalizationEnabled,
+              onSignOutCloud = viewModel::signOutProfile,
               onOpenWelcomeOnboarding = {
                 showSettingsAboutSheet = false
                 showWelcomeOnboardingManual = true
@@ -516,7 +536,8 @@ fun ProMusicApp(viewModel: ProMusicViewModel = viewModel()) {
               onComplete = {
                 showWelcomeOnboardingManual = false
                 viewModel.setHasSeenWelcomeOnboarding(true)
-              }
+              },
+              staticVisualMode = uiState.staticVisualMode,
             )
           }
         }
@@ -558,9 +579,15 @@ private fun MonolithBottomNavBar(
             animationSpec = tween(200),
             label = "bottom_nav_color_${item.testTag}",
           )
+        val iconColor by
+          animateColorAsState(
+            targetValue = if (selected) GeminiBlueLight else InkNavInactive,
+            animationSpec = tween(200),
+            label = "bottom_nav_icon_${item.testTag}",
+          )
         val indicatorColor by
           animateColorAsState(
-            targetValue = if (selected) RoseQuartz else Color.Transparent,
+            targetValue = if (selected) GeminiBlueLight else Color.Transparent,
             animationSpec = tween(200),
             label = "bottom_nav_indicator_${item.testTag}",
           )
@@ -578,7 +605,7 @@ private fun MonolithBottomNavBar(
               .padding(bottom = 6.dp),
           horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-          // Línea superior minimalista de 20.dp x 2.dp en blanco puro para la pestaña activa
+          // Línea superior minimalista de 20.dp x 2.dp en Azul Gemini para la pestaña activa
           Box(
             modifier =
               Modifier.width(20.dp)
@@ -590,7 +617,7 @@ private fun MonolithBottomNavBar(
           Icon(
             imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
             contentDescription = item.label,
-            tint = itemColor,
+            tint = iconColor,
             modifier = Modifier.size(22.dp),
           )
           Spacer(modifier = Modifier.height(3.dp))

@@ -95,6 +95,10 @@ class DspControlScreenUiTest {
     composeTestRule.onNodeWithText("Sesión #88").assertIsDisplayed()
 
     composeTestRule.onNodeWithTag("dsp_quick_switches").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("dsp_system_audio_tip_card").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("dsp_open_system_audio_button").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("dsp_dismiss_system_audio_tip").performClick()
+    composeTestRule.onNodeWithTag("dsp_system_audio_tip_card").assertDoesNotExist()
     composeTestRule.onNodeWithTag("dsp_master_switch").assertIsDisplayed()
     composeTestRule.onNodeWithTag("dsp_eq_switch").assertIsDisplayed()
     composeTestRule.onNodeWithTag("dsp_bass_boost_switch").assertIsDisplayed()
@@ -300,5 +304,100 @@ class DspControlScreenUiTest {
     ShadowLooper.idleMainLooper()
     composeTestRule.mainClock.advanceTimeBy(100L)
     assertEquals(2, openStudioCount)
+  }
+
+  @Test
+  fun `audio studio ab comparator switches instantly between dsp active and flat bypass`() {
+    val events = mutableListOf<Boolean>()
+    val dspState = androidx.compose.runtime.mutableStateOf(DspSettings(dspEnabled = true, spatialSurroundEnabled = true))
+
+    composeTestRule.setContent {
+      ProMusicTheme {
+        AudioStudioScreen(
+          uiState = baseDspUiState(dspSettings = dspState.value),
+          onSelectPreset = {},
+          onUpdateBand = { _, _ -> },
+          onSaveCustomPreset = {},
+          onDeleteCustomPreset = {},
+          onSetBassBoost = {},
+          onSetSpatialEnabled = {},
+          onSetSpatialStrength = {},
+          onSetCrossfadeSeconds = {},
+          onSetGaplessEnabled = {},
+          onSetDspEnabled = { enabled ->
+            events.add(enabled)
+            dspState.value = dspState.value.copy(dspEnabled = enabled)
+          },
+        )
+      }
+    }
+
+    composeTestRule.onNodeWithTag("studio_dsp_ab_bar").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("studio_dsp_ab_active").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("studio_dsp_ab_bypass").assertIsDisplayed()
+
+    composeTestRule.onNodeWithTag("studio_dsp_ab_bypass").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("studio_dsp_ab_active").performClick()
+    composeTestRule.waitForIdle()
+
+    assertEquals(listOf(false, true), events)
+  }
+
+  @Test
+  fun `now playing ab pill toggles dsp bypass in both dial and cover modes`() {
+    val dspEnabledState = androidx.compose.runtime.mutableStateOf(true)
+    val calls = mutableListOf<Boolean>()
+
+    composeTestRule.mainClock.autoAdvance = false
+    composeTestRule.setContent {
+      ProMusicTheme {
+        NowPlayingScreen(
+          uiState =
+            baseDspUiState(
+              dspSettings = DspSettings(dspEnabled = dspEnabledState.value, spatialSurroundEnabled = true)
+            ).copy(staticVisualMode = true),
+          onCollapse = {},
+          onTogglePlayPause = {},
+          onSeekTo = {},
+          onSkipNext = {},
+          onSkipPrevious = {},
+          onPlayQueueIndex = {},
+          onToggleShuffle = {},
+          onCycleRepeat = {},
+          onToggleFavorite = {},
+          onSetSleepTimerMinutes = {},
+          onSaveTagEdit = { _, _, _, _, _, _ -> },
+          onAddTrackToPlaylist = { _, _ -> },
+          onCreatePlaylistWithTrack = { _, _ -> },
+          onSaveTrackLyrics = { _, _ -> },
+          onStartViernesMix = {},
+          onOpenStudio = {},
+          onOpenViernes = {},
+          onSetDspEnabled = { enabled ->
+            calls.add(enabled)
+            dspEnabledState.value = enabled
+          },
+        )
+      }
+    }
+    composeTestRule.mainClock.advanceTimeBy(120L)
+    ShadowLooper.idleMainLooper()
+
+    // Modo Dial por defecto
+    composeTestRule.onNodeWithTag("player_dsp_ab_toggle").assertIsDisplayed().performClick()
+    composeTestRule.mainClock.advanceTimeBy(120L)
+    ShadowLooper.idleMainLooper()
+    composeTestRule.onNodeWithText("A/B · Bypass").assertIsDisplayed()
+
+    // Alternar a modo Portada y volver a activar DSP
+    composeTestRule.onNodeWithTag("pill_mode_cover").performClick()
+    composeTestRule.mainClock.advanceTimeBy(320L)
+    ShadowLooper.idleMainLooper()
+    composeTestRule.onNodeWithTag("player_dsp_ab_toggle").assertIsDisplayed().performClick()
+    composeTestRule.mainClock.advanceTimeBy(120L)
+    ShadowLooper.idleMainLooper()
+
+    assertEquals(listOf(false, true), calls)
   }
 }

@@ -1,7 +1,12 @@
 package com.example.ui.components
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,6 +19,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -24,6 +30,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.PlaylistAdd
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material3.AlertDialog
@@ -89,12 +96,28 @@ fun TagEditorDialog(
   track: Track,
   onDismiss: () -> Unit,
   onSave: (title: String, artist: String, album: String, genre: String, bpm: Int) -> Unit,
+  onPickCustomArtwork: ((Uri) -> Unit)? = null,
+  onClearCustomArtwork: (() -> Unit)? = null,
 ) {
   var title by remember(track.id) { mutableStateOf(track.title) }
   var artist by remember(track.id) { mutableStateOf(track.artist) }
   var album by remember(track.id) { mutableStateOf(track.album) }
   var genre by remember(track.id) { mutableStateOf(track.genre) }
   var tempoText by remember(track.id) { mutableStateOf(track.bpm.toString()) }
+  var pendingArtworkUri by remember(track.id, track.artworkUri) { mutableStateOf<Uri?>(null) }
+
+  val photoPickerLauncher =
+    rememberLauncherForActivityResult(
+      contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+      if (uri != null) {
+        pendingArtworkUri = uri
+        onPickCustomArtwork?.invoke(uri)
+      }
+    }
+
+  val hasCustomArtwork =
+    pendingArtworkUri != null || track.artworkUri?.contains("custom_artwork") == true
 
   AlertDialog(
     onDismissRequest = onDismiss,
@@ -102,6 +125,73 @@ fun TagEditorDialog(
     title = { Text("Editar detalles", style = MaterialTheme.typography.titleLarge, color = InkPrimary) },
     text = {
       Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (onPickCustomArtwork != null) {
+          Row(
+            modifier =
+              Modifier.fillMaxWidth()
+                .background(MonolithSurfaceActive, RoundedCornerShape(14.dp))
+                .border(0.75.dp, MonolithHairline, RoundedCornerShape(14.dp))
+                .padding(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+          ) {
+            TrackArtwork(
+              track =
+                if (pendingArtworkUri != null) track.copy(artworkUri = pendingArtworkUri.toString())
+                else track,
+              size = 56.dp,
+              cornerRadius = 12.dp,
+            )
+            Column(
+              modifier = Modifier.weight(1f),
+              verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+              Text(
+                text = "Portada de la canción",
+                color = InkPrimary,
+                fontWeight = FontWeight.Medium,
+                style = MaterialTheme.typography.bodyMedium,
+              )
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+              ) {
+                OutlinedButton(
+                  onClick = {
+                    photoPickerLauncher.launch(
+                      PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                    )
+                  },
+                  shape = RoundedCornerShape(50),
+                  border = BorderStroke(0.75.dp, MonolithHairline),
+                  contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                  modifier = Modifier.height(32.dp).testTag("tag_pick_artwork_button"),
+                ) {
+                  Icon(
+                    imageVector = Icons.Filled.Image,
+                    contentDescription = null,
+                    tint = IvoryAccent,
+                    modifier = Modifier.size(15.dp),
+                  )
+                  Spacer(modifier = Modifier.width(6.dp))
+                  Text("Elegir foto", color = IvoryAccent, style = MaterialTheme.typography.labelMedium)
+                }
+                if (hasCustomArtwork && onClearCustomArtwork != null) {
+                  TextButton(
+                    onClick = {
+                      pendingArtworkUri = null
+                      onClearCustomArtwork()
+                    },
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+                    modifier = Modifier.height(32.dp).testTag("tag_clear_artwork_button"),
+                  ) {
+                    Text("Restaurar", color = InkSecondary, style = MaterialTheme.typography.labelMedium)
+                  }
+                }
+              }
+            }
+          }
+        }
         OutlinedTextField(
           value = title,
           onValueChange = { title = it },

@@ -53,10 +53,13 @@ import androidx.compose.ui.unit.sp
 import com.example.model.Track
 import com.example.model.ViernesMood
 import com.example.ui.ProMusicUiState
-import com.example.ui.components.RoseQuartzLiveDot
+import com.example.ui.components.GeminiLiveDot
+import com.example.ui.components.HiFiAmbientRibbonBackdrop
 import com.example.ui.components.TrackArtwork
 import com.example.ui.components.obsidianContourShimmer
 import com.example.ui.components.obsidianPress
+import com.example.ui.theme.GeminiBlueBorder
+import com.example.ui.theme.GeminiBlueLight
 import com.example.ui.theme.InkMuted
 import com.example.ui.theme.InkPrimary
 import com.example.ui.theme.InkSecondary
@@ -69,14 +72,14 @@ import com.example.ui.theme.MonolithHairlineStrong
 import com.example.ui.theme.MonolithSelectedSurface
 import com.example.ui.theme.MonolithSurface
 import com.example.ui.theme.MonolithSurfaceActive
-import com.example.ui.theme.RoseQuartz
+import com.example.ui.theme.ObsidianGlassSurface
 import com.example.ui.theme.SectionOverlineStyle
 import com.example.ui.theme.TitaniumAccent
 
 /**
- * Pantalla "Viernes" bajo el sistema de diseño Obsidian Monolith.
- * Minimalismo editorial puro, grid 2x2 monocromático uniforme, tarjeta "Sesión sugerida" sobria
- * con CTA en blanco puro y cola limpia sin jerga técnica.
+ * Pantalla "Viernes" bajo el sistema de diseño Obsidian Hi-Fi + Azul Gemini.
+ * Minimalismo editorial puro, grid 2x2 uniforme, tarjeta "Sesión sugerida" sobria
+ * y acceso directo a Viernes AI con acento Azul Gemini.
  */
 @Composable
 fun ViernesScreen(
@@ -91,6 +94,8 @@ fun ViernesScreen(
   val mix = uiState.viernesMix
 
   Box(modifier = modifier.fillMaxSize().background(MonolithBlack)) {
+    HiFiAmbientRibbonBackdrop(alpha = 0.19f)
+
     LazyColumn(
       modifier = Modifier.fillMaxSize().statusBarsPadding(),
       contentPadding = PaddingValues(top = 18.dp, bottom = 184.dp),
@@ -101,7 +106,7 @@ fun ViernesScreen(
           modifier = Modifier.widthIn(max = 600.dp).fillMaxWidth().padding(horizontal = 20.dp),
           verticalArrangement = Arrangement.spacedBy(24.dp),
         ) {
-          // 1. Encabezado editorial limpio (sin caja ni degradado rosa)
+          // 1. Encabezado editorial limpio
           Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(
               verticalAlignment = Alignment.CenterVertically,
@@ -114,7 +119,7 @@ fun ViernesScreen(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
               )
-              RoseQuartzLiveDot(dotSize = 6.dp, haloSize = 16.dp)
+              GeminiLiveDot(dotSize = 6.dp, haloSize = 16.dp)
             }
             Text(
               text = "Mezcla inteligente adaptada a tu momento",
@@ -131,8 +136,8 @@ fun ViernesScreen(
             modifier =
               Modifier.fillMaxWidth()
                 .clip(aiCardShape)
-                .background(Color(0xFF13161C))
-                .border(0.75.dp, MonolithHairline, aiCardShape)
+                .background(ObsidianGlassSurface.copy(alpha = 0.92f))
+                .border(0.75.dp, GeminiBlueBorder, aiCardShape)
                 .obsidianContourShimmer(cornerRadius = 16.dp, intensity = 0.85f)
                 .obsidianPress(targetScale = 0.98f, role = Role.Button, onClick = onOpenViernesAi)
                 .padding(horizontal = 16.dp, vertical = 14.dp)
@@ -145,13 +150,13 @@ fun ViernesScreen(
                 Modifier.size(36.dp)
                   .clip(CircleShape)
                   .background(MonolithSurfaceActive)
-                  .border(0.75.dp, RoseQuartz.copy(alpha = 0.25f), CircleShape),
+                  .border(0.75.dp, GeminiBlueBorder, CircleShape),
               contentAlignment = Alignment.Center,
             ) {
               Icon(
                 imageVector = Icons.Rounded.AutoAwesome,
                 contentDescription = null,
-                tint = RoseQuartz,
+                tint = GeminiBlueLight,
                 modifier = Modifier.size(18.dp),
               )
             }
@@ -407,13 +412,13 @@ private fun MonolithMoodCard(
     )
   val borderColor by
     animateColorAsState(
-      targetValue = if (selected) MonolithHairlineStrong else MonolithHairline,
+      targetValue = if (selected) GeminiBlueBorder else MonolithHairline,
       animationSpec = tween(200),
       label = "monolith_mood_border",
     )
   val iconTint by
     animateColorAsState(
-      targetValue = if (selected) InkPrimary else InkSecondary,
+      targetValue = if (selected) GeminiBlueLight else InkSecondary,
       animationSpec = tween(200),
       label = "monolith_mood_icon",
     )

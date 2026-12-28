@@ -1,3 +1,5 @@
 <resources>
     <string name="app_name">ProMusic</string>
+    <!-- Opcional: se toma automáticamente de local.properties (GOOGLE_WEB_CLIENT_ID) o de app/google-services.json (default_web_client_id) -->
+    <string name="google_web_client_id_override" translatable="false"></string>
 </resources>

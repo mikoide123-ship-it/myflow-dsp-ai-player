@@ -51,3 +51,21 @@ val RoseHighlight = Color(0xFFFFE4EC)
 
 // Error sobrio desaturado (únicamente para validación de formularios)
 val MonolithError = Color(0xFFD48A8A)
+
+// =============================================================================
+// ACENTO UNIFICADO: AZUL GEMINI + MATERIALES TITANIO / CRISTAL ZAFIRO HI-FI 3D
+// =============================================================================
+val GeminiBlue = Color(0xFF4F8EF7)
+val GeminiBlueLight = Color(0xFF8AB4F8)
+val GeminiBlueDeep = Color(0xFF2B5FC2)
+val GeminiBlueSurface = Color(0xFF0E1624)
+val GeminiBlueBorder = Color(0x474F8EF7) // 28% alpha
+val GeminiBlueBorderSubtle = Color(0x334F8EF7) // 20% alpha
+val GeminiBlueGlow = Color(0x404F8EF7) // 25% alpha
+val ObsidianGlassSurface = Color(0xFF0B0B0E)
+val TitaniumBezelLight = Color(0xFF6B7382)
+val TitaniumBezelMid = Color(0xFF2A2F3A)
+val TitaniumBezelDark = Color(0xFF0D0F14)
+val SapphireGlassTop = Color(0xFF151923)
+val SapphireGlassBottom = Color(0xFF050609)
+

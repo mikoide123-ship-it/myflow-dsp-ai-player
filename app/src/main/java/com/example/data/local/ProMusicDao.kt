@@ -51,6 +51,9 @@ interface ProMusicDao {
   @Query("SELECT * FROM track_tag_overrides")
   fun observeTagOverrides(): Flow<List<TrackTagOverrideEntity>>
 
+  @Query("SELECT * FROM track_tag_overrides WHERE trackId = :trackId LIMIT 1")
+  suspend fun getTagOverride(trackId: String): TrackTagOverrideEntity?
+
   @Insert(onConflict = OnConflictStrategy.REPLACE)
   suspend fun upsertTagOverride(entity: TrackTagOverrideEntity)
 

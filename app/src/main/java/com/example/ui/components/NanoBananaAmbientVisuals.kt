@@ -1,7 +1,13 @@
 package com.example.ui.components
 
+import android.graphics.Bitmap
+import android.graphics.Canvas as AndroidCanvas
+import android.graphics.LinearGradient
 import android.graphics.Paint
+import android.graphics.Path as AndroidPath
+import android.graphics.RadialGradient
 import android.graphics.RuntimeShader
+import android.graphics.Shader
 import android.os.Build
 import androidx.annotation.DrawableRes
 import androidx.annotation.RequiresApi
@@ -27,19 +33,28 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.example.model.VisualRenderMode
+import com.example.ui.theme.GeminiBlue
+import com.example.ui.theme.GeminiBlueLight
 import com.example.ui.theme.IvoryAccent
 import com.example.ui.theme.MonolithBlack
 import com.example.ui.theme.MonolithCanvas
@@ -47,8 +62,11 @@ import com.example.ui.theme.MonolithSurface
 import com.example.ui.theme.MonolithSurfaceActive
 import com.example.ui.theme.RoseQuartz
 import com.example.ui.theme.TitaniumAccent
+import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.exp
+import kotlin.math.floor
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 /**
@@ -197,8 +215,9 @@ fun rememberNanoBananaVisualState(
       lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
         isAnimationActive.value = true
         var lastFrameNanos = 0L
-        val resumeRiseTau = 0.32f // Reanudación orgánica suave al volver a foreground/play
-        val energySmoothTau = 0.14f
+        val resumeRiseTau = 0.24f // Reanudación orgánica suave al volver a foreground/play
+        val energyAttackTau = 0.024f
+        val energyReleaseTau = 0.110f
 
         try {
           while (true) {
@@ -224,8 +243,10 @@ fun rememberNanoBananaVisualState(
                   val t = phaseSec.floatValue
                   (0.24f + 0.16f * sin(t * 1.15f) * sin(t * 1.15f)).coerceIn(0f, 1f)
                 }
-              val eCoeff = 1f - exp(-dt / energySmoothTau)
-              val nextEnergy = energy.floatValue + (targetEnergy - energy.floatValue) * eCoeff
+              val currentE = energy.floatValue
+              val eTau = if (targetEnergy > currentE) energyAttackTau else energyReleaseTau
+              val eCoeff = 1f - exp(-dt / eTau)
+              val nextEnergy = currentE + (targetEnergy - currentE) * eCoeff
               energy.floatValue = nextEnergy.coerceIn(0f, 1f)
             }
           }
@@ -273,6 +294,7 @@ fun NanoBananaAmbientLayer(
   staticVisualMode: Boolean,
   reactiveSignal: AudioReactiveSignal? = null,
   assets: NanoBananaAmbientAssets = NanoBananaAssetSlotRegistry.resolve(coverStyle),
+  adaptivePalette: AdaptiveTrackPalette = DefaultNoirAdaptivePalette,
   visualState: NanoBananaVisualState =
     rememberNanoBananaVisualState(
       isPlaying = isPlaying,
@@ -307,22 +329,871 @@ fun NanoBananaAmbientLayer(
         visualState = visualState,
         styleSeed = styleSeed,
       )
-    } else if (
-      Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-        visualState.renderBackend == NanoBananaRenderBackend.AGSL_RUNTIME_SHADER &&
-        visualState.agslShaderHolder != null
-    ) {
-      AgslNanoBananaSmokeCanvas(
-        shaderHolder = visualState.agslShaderHolder,
-        visualState = visualState,
-        styleSeed = styleSeed,
-      )
     } else {
-      FallbackGraphicsLayerNanoBananaBackdrop(
+      if (
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+          visualState.renderBackend == NanoBananaRenderBackend.AGSL_RUNTIME_SHADER &&
+          visualState.agslShaderHolder != null
+      ) {
+        AgslNanoBananaSmokeCanvas(
+          shaderHolder = visualState.agslShaderHolder,
+          visualState = visualState,
+          styleSeed = styleSeed,
+        )
+      } else {
+        FallbackGraphicsLayerNanoBananaBackdrop(
+          visualState = visualState,
+          styleSeed = styleSeed,
+        )
+      }
+
+      // Malla 3D morfeable (4 formas pre-horneadas) y audiorítmica desacoplada del dial
+      PrebakedRibbonWireframeOverlay(
+        adaptivePalette = adaptivePalette,
         visualState = visualState,
+        reactiveSignal = reactiveSignal,
         styleSeed = styleSeed,
       )
     }
+  }
+}
+
+private const val RIBBON_BAKE_WIDTH = 360
+private const val RIBBON_BAKE_HEIGHT = 640
+
+/**
+ * Formas 3D pre-horneadas para la malla de fondo audiorítmica (Zero-GC en tiempo de reproducción).
+ */
+enum class BackgroundMeshShape(val label: String) {
+  OLA("Ola"),
+  TUNEL("Túnel"),
+  TELA("Tela"),
+  ESPIRAL("Espiral"),
+}
+
+/**
+ * Resultado legible del muestreo de transición entre dos formas 3D de la malla de fondo.
+ */
+@Immutable
+data class MeshMorphSample(
+  val currentShape: BackgroundMeshShape,
+  val nextShape: BackgroundMeshShape,
+  val blend: Float,
+)
+
+private const val DEFAULT_MORPH_HOLD_SEC = 8.5f
+private const val DEFAULT_MORPH_TRANSITION_SEC = 1.8f
+
+private fun meshShapeIndexForStep(step: Int, seedInt: Int, count: Int): Int {
+  val safeCount = count.coerceAtLeast(1)
+  return ((step * 73 + seedInt * 31 + 17) and 0x7fffffff) % safeCount
+}
+
+/**
+ * Índice primitivo de la forma actual (cero asignaciones por frame dentro de `graphicsLayer`).
+ */
+internal fun resolveMeshMorphCurrentIndex(
+  phaseSec: Float,
+  styleSeed: Float,
+  holdDurationSec: Float = DEFAULT_MORPH_HOLD_SEC,
+  transitionDurationSec: Float = DEFAULT_MORPH_TRANSITION_SEC,
+): Int {
+  val count = BackgroundMeshShape.entries.size
+  val period = (holdDurationSec + transitionDurationSec).coerceAtLeast(1f)
+  val t = phaseSec.coerceAtLeast(0f)
+  val step = (t / period).toInt()
+  val seedInt = (styleSeed * 10f).toInt().coerceAtLeast(0)
+  return meshShapeIndexForStep(step, seedInt, count)
+}
+
+/**
+ * Índice primitivo de la siguiente forma, garantizando que siempre sea distinta de la actual.
+ */
+internal fun resolveMeshMorphNextIndex(
+  phaseSec: Float,
+  styleSeed: Float,
+  holdDurationSec: Float = DEFAULT_MORPH_HOLD_SEC,
+  transitionDurationSec: Float = DEFAULT_MORPH_TRANSITION_SEC,
+): Int {
+  val count = BackgroundMeshShape.entries.size
+  val period = (holdDurationSec + transitionDurationSec).coerceAtLeast(1f)
+  val t = phaseSec.coerceAtLeast(0f)
+  val step = (t / period).toInt()
+  val seedInt = (styleSeed * 10f).toInt().coerceAtLeast(0)
+  val curIdx = meshShapeIndexForStep(step, seedInt, count)
+  var nextIdx = meshShapeIndexForStep(step + 1, seedInt, count)
+  if (nextIdx == curIdx && count > 1) {
+    val offset = 1 + (((step * 17 + seedInt) and 0x7fffffff) % (count - 1))
+    nextIdx = (curIdx + offset) % count
+  }
+  return nextIdx
+}
+
+/**
+ * Factor de mezcla smoothstep `0f..1f` entre la forma actual y la siguiente.
+ */
+internal fun resolveMeshMorphBlend(
+  phaseSec: Float,
+  holdDurationSec: Float = DEFAULT_MORPH_HOLD_SEC,
+  transitionDurationSec: Float = DEFAULT_MORPH_TRANSITION_SEC,
+): Float {
+  val safeTransition = transitionDurationSec.coerceAtLeast(0.1f)
+  val period = (holdDurationSec + safeTransition).coerceAtLeast(1f)
+  val t = phaseSec.coerceAtLeast(0f)
+  val step = (t / period).toInt()
+  val local = t - step * period
+  return if (local <= holdDurationSec) {
+    0f
+  } else {
+    val x = ((local - holdDurationSec) / safeTransition).coerceIn(0f, 1f)
+    x * x * (3f - 2f * x)
+  }
+}
+
+/**
+ * Muestreo determinista/pseudoaleatorio del morph entre las 4 formas de malla usando únicamente
+ * `phaseSec` (sin corrutinas adicionales: se congela automáticamente en pausa/estático/background).
+ */
+internal fun resolveMeshMorphSample(
+  phaseSec: Float,
+  styleSeed: Float,
+  holdDurationSec: Float = DEFAULT_MORPH_HOLD_SEC,
+  transitionDurationSec: Float = DEFAULT_MORPH_TRANSITION_SEC,
+): MeshMorphSample {
+  val shapes = BackgroundMeshShape.entries
+  val curIdx = resolveMeshMorphCurrentIndex(phaseSec, styleSeed, holdDurationSec, transitionDurationSec)
+  val nextIdx = resolveMeshMorphNextIndex(phaseSec, styleSeed, holdDurationSec, transitionDurationSec)
+  val blend = resolveMeshMorphBlend(phaseSec, holdDurationSec, transitionDurationSec)
+  return MeshMorphSample(
+    currentShape = shapes[curIdx],
+    nextShape = shapes[nextIdx],
+    blend = blend,
+  )
+}
+
+/**
+ * Hornea UNA sola vez cualquiera de las 4 geometrías 3D wireframe sobre lienzo transparente.
+ * En modo monocromo usa tonos Titanium/Ivory suaves; en modo adaptativo usa los tonos
+ * de la portada para activarse únicamente durante la reproducción dinámica.
+ */
+internal fun bakeMeshShapeBitmap(
+  shape: BackgroundMeshShape,
+  stops: List<Color>,
+  monochrome: Boolean,
+  widthPx: Int = RIBBON_BAKE_WIDTH,
+  heightPx: Int = RIBBON_BAKE_HEIGHT,
+): ImageBitmap? =
+  runCatching {
+      val bitmap = Bitmap.createBitmap(widthPx, heightPx, Bitmap.Config.ARGB_8888)
+      val canvas = AndroidCanvas(bitmap)
+      val w = widthPx.toFloat()
+      val h = heightPx.toFloat()
+      val cx = w * 0.50f
+      val cy = h * 0.48f
+      val pi = PI.toFloat()
+
+      fun boostForHyper3D(color: Color): Int {
+        val hsv = FloatArray(3)
+        android.graphics.Color.colorToHSV(color.toArgb(), hsv)
+        hsv[1] = (hsv[1] * 1.18f).coerceIn(0.68f, 0.96f)
+        hsv[2] = (hsv[2] * 1.12f).coerceIn(0.82f, 1.0f)
+        return android.graphics.Color.HSVToColor(hsv)
+      }
+
+      val gradColors =
+        if (monochrome || stops.size < 2) {
+          intArrayOf(
+            TitaniumAccent.copy(alpha = 0.62f).toArgb(),
+            IvoryAccent.copy(alpha = 0.48f).toArgb(),
+            TitaniumAccent.copy(alpha = 0.54f).toArgb(),
+          )
+        } else {
+          // Mezcla hiper-dinámica: acentos vibrantes + núcleo marfil cristalino en crestas
+          val vivid = stops.map { boostForHyper3D(it) }
+          intArrayOf(
+            vivid[0],
+            vivid.getOrElse(1) { vivid[0] },
+            vivid.getOrElse(2) { vivid.last() },
+            vivid.last(),
+          )
+        }
+
+      // 1. Lavado volumétrico 3D de contraluz en el núcleo (profundidad tipo las 3 referencias)
+      val coreX = if (shape == BackgroundMeshShape.TUNEL) w * 0.44f else cx
+      val coreY = if (shape == BackgroundMeshShape.TUNEL) h * 0.47f else h * 0.46f
+      val glowCoreColor =
+        if (monochrome || stops.size < 2) {
+          TitaniumAccent.copy(alpha = 0.16f).toArgb()
+        } else {
+          android.graphics.Color.argb(
+            115,
+            android.graphics.Color.red(gradColors[1]),
+            android.graphics.Color.green(gradColors[1]),
+            android.graphics.Color.blue(gradColors[1]),
+          )
+        }
+      val glowOuterColor =
+        if (monochrome || stops.size < 2) {
+          MonolithSurface.copy(alpha = 0.04f).toArgb()
+        } else {
+          android.graphics.Color.argb(
+            42,
+            android.graphics.Color.red(gradColors[2]),
+            android.graphics.Color.green(gradColors[2]),
+            android.graphics.Color.blue(gradColors[2]),
+          )
+        }
+      val underGlowPaint =
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+          shader =
+            RadialGradient(
+              coreX,
+              coreY,
+              maxOf(w, h) * 0.54f,
+              intArrayOf(glowCoreColor, glowOuterColor, android.graphics.Color.TRANSPARENT),
+              floatArrayOf(0f, 0.48f, 1f),
+              Shader.TileMode.CLAMP,
+            )
+        }
+      canvas.drawRect(0f, 0f, w, h, underGlowPaint)
+
+      // 2. Shader multi-parada para filamentos 3D y halo suave (doble pasada para brillo cáustico)
+      val wireShader =
+        LinearGradient(0f, 0f, w, h, gradColors, null, Shader.TileMode.CLAMP)
+
+      val glowPaint =
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+          style = Paint.Style.STROKE
+          strokeCap = Paint.Cap.ROUND
+          strokeJoin = Paint.Join.ROUND
+          this.shader = wireShader
+        }
+
+      val corePaint =
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+          style = Paint.Style.STROKE
+          strokeCap = Paint.Cap.ROUND
+          strokeJoin = Paint.Join.ROUND
+          this.shader = wireShader
+        }
+
+      val path = AndroidPath()
+
+      fun drawDualPassPath(glowAlpha: Int, coreAlpha: Int, coreWidth: Float) {
+        if (!monochrome && glowAlpha > 4) {
+          glowPaint.alpha = glowAlpha.coerceIn(4, 150)
+          glowPaint.strokeWidth = coreWidth * 3.1f
+          canvas.drawPath(path, glowPaint)
+        }
+        corePaint.alpha = coreAlpha.coerceIn(10, 250)
+        corePaint.strokeWidth = coreWidth
+        canvas.drawPath(path, corePaint)
+      }
+
+      // Helper ligero de rotación 3D + proyección de perspectiva
+      val fov = minOf(w, h) * 1.18f
+      val camDist = 3.25f
+
+      fun projectX(x: Float, y: Float, z: Float, cosX: Float, sinX: Float, cosY: Float, sinY: Float, ox: Float): Float {
+        val x1 = x * cosY + z * sinY
+        val z1 = -x * sinY + z * cosY
+        val z2 = y * sinX + z1 * cosX
+        val scale = fov / (z2 + camDist).coerceAtLeast(0.8f)
+        return ox + x1 * scale
+      }
+
+      fun projectY(x: Float, y: Float, z: Float, cosX: Float, sinX: Float, cosY: Float, sinY: Float, oy: Float): Float {
+        val z1 = -x * sinY + z * cosY
+        val y2 = y * cosX - z1 * sinX
+        val z2 = y * sinX + z1 * cosX
+        val scale = fov / (z2 + camDist).coerceAtLeast(0.8f)
+        return oy + y2 * scale
+      }
+
+      when (shape) {
+        // Referencia 2 (170455): Cinta/ola 3D esculpida tipo Möbius con ~42 contornos paralelos muy cerrados
+        BackgroundMeshShape.OLA -> {
+          val lines = 42
+          val steps = 76
+          val cosX = cos(0.32f)
+          val sinX = sin(0.32f)
+          val cosY = cos(-0.24f)
+          val sinY = sin(-0.24f)
+          val baseGlow = if (monochrome) 0 else 58
+          val baseCore = if (monochrome) 46 else 188
+
+          for (i in 0 until lines) {
+            val f = i.toFloat() / (lines - 1)
+            val v = f * 2f - 1f
+            val edgeFade = 0.25f + 0.75f * sin(f * pi)
+            val accentBoost = if (i % 6 == 0) 1.18f else 0.94f
+            path.reset()
+            for (s in 0..steps) {
+              val u = (s.toFloat() / steps) * 2f - 1f
+              val twist = u * 2.35f + 0.45f * sin(u * pi * 1.4f)
+              val ribbonW = 0.78f + 0.26f * cos(u * pi * 1.6f)
+              val localX = v * ribbonW * cos(twist) + sin(u * pi * 1.35f) * 0.56f
+              val localY = u * 1.72f + 0.22f * cos(u * pi * 2.0f + v * 1.1f)
+              val localZ = v * ribbonW * sin(twist) + cos(u * pi * 1.25f) * 0.48f
+              val px = projectX(localX, localY, localZ, cosX, sinX, cosY, sinY, cx)
+              val py = projectY(localX, localY, localZ, cosX, sinX, cosY, sinY, cy)
+              if (s == 0) path.moveTo(px, py) else path.lineTo(px, py)
+            }
+            drawDualPassPath(
+              glowAlpha = (baseGlow * edgeFade).toInt(),
+              coreAlpha = (baseCore * edgeFade * accentBoost).toInt(),
+              coreWidth = if (i % 6 == 0) 1.45f else 0.92f,
+            )
+          }
+        }
+
+        // Referencia 3 (170500): Embudo hiperbólico / vórtice polar 3D con pellizco descentrado y halo profundo
+        BackgroundMeshShape.TUNEL -> {
+          val ox = w * 0.44f
+          val oy = h * 0.47f
+          val rings = 26
+          val ringSteps = 72
+          val meridians = 28
+          val mSteps = 40
+          val cosX = cos(0.46f)
+          val sinX = sin(0.46f)
+          val cosY = cos(-0.28f)
+          val sinY = sin(-0.28f)
+          val baseGlow = if (monochrome) 0 else 54
+          val baseCore = if (monochrome) 44 else 182
+
+          for (r in 0 until rings) {
+            val f = r.toFloat() / (rings - 1)
+            val rad = 0.08f + f * 1.72f
+            val funnelZ = -0.95f / (rad + 0.52f) + 0.35f + 0.18f * f * f
+            val fade = 0.30f + 0.70f * sin((0.10f + f * 0.90f) * pi)
+            val twist = f * 0.92f
+            path.reset()
+            for (s in 0..ringSteps) {
+              val ang = (s.toFloat() / ringSteps) * pi * 2f + twist
+              val warp = 1f + 0.22f * sin(ang * 3f - f * 3.8f) + 0.12f * cos(ang * 2f + f * 2.4f)
+              val lx = cos(ang) * rad * warp
+              val ly = sin(ang) * rad * (0.94f + 0.16f * cos(ang * 3f + f * 3.1f)) * 1.18f
+              val lz = funnelZ + 0.18f * sin(ang * 2f + f * 4.0f)
+              val px = projectX(lx, ly, lz, cosX, sinX, cosY, sinY, ox)
+              val py = projectY(lx, ly, lz, cosX, sinX, cosY, sinY, oy)
+              if (s == 0) path.moveTo(px, py) else path.lineTo(px, py)
+            }
+            drawDualPassPath(
+              glowAlpha = (baseGlow * fade).toInt(),
+              coreAlpha = (baseCore * fade * if (r % 5 == 0) 1.15f else 0.92f).toInt(),
+              coreWidth = if (r % 5 == 0) 1.40f else 0.88f,
+            )
+          }
+
+          for (m in 0 until meridians) {
+            val baseAng = (m.toFloat() / meridians) * pi * 2f
+            path.reset()
+            for (s in 0..mSteps) {
+              val f = s.toFloat() / mSteps
+              val rad = 0.08f + f * 1.72f
+              val funnelZ = -0.95f / (rad + 0.52f) + 0.35f + 0.18f * f * f
+              val ang = baseAng + f * 0.92f
+              val warp = 1f + 0.22f * sin(ang * 3f - f * 3.8f) + 0.12f * cos(ang * 2f + f * 2.4f)
+              val lx = cos(ang) * rad * warp
+              val ly = sin(ang) * rad * (0.94f + 0.16f * cos(ang * 3f + f * 3.1f)) * 1.18f
+              val lz = funnelZ + 0.18f * sin(ang * 2f + f * 4.0f)
+              val px = projectX(lx, ly, lz, cosX, sinX, cosY, sinY, ox)
+              val py = projectY(lx, ly, lz, cosX, sinX, cosY, sinY, oy)
+              if (s == 0) path.moveTo(px, py) else path.lineTo(px, py)
+            }
+            drawDualPassPath(
+              glowAlpha = (baseGlow * 0.72f).toInt(),
+              coreAlpha = (baseCore * 0.80f).toInt(),
+              coreWidth = if (m % 4 == 0) 1.18f else 0.78f,
+            )
+          }
+        }
+
+        // Referencia 1 (170452): Red/tela 3D retorcida de celdas cuadradas con pliegues cáusticos superpuestos
+        BackgroundMeshShape.TELA -> {
+          val uLines = 26
+          val vLines = 26
+          val steps = 56
+          val cosX = cos(0.42f)
+          val sinX = sin(0.42f)
+          val cosY = cos(-0.36f)
+          val sinY = sin(-0.36f)
+          val baseGlow = if (monochrome) 0 else 56
+          val baseCore = if (monochrome) 42 else 178
+
+          fun evalTelaX(u: Float, v: Float): Float {
+            val twist = v * 1.35f + sin(u * 2.1f) * 0.35f
+            val rx = u * cos(twist) - sin(v * 2.6f) * 0.32f
+            return rx * 1.38f + 0.28f * sin(u * 2.5f - v * 2.2f)
+          }
+
+          fun evalTelaY(u: Float, v: Float): Float {
+            return v * 1.62f + 0.34f * sin(u * 2.4f + v * 1.6f) * cos(v * 1.2f)
+          }
+
+          fun evalTelaZ(u: Float, v: Float): Float {
+            val twist = v * 1.35f + sin(u * 2.1f) * 0.35f
+            return u * sin(twist) * 0.92f + 0.44f * cos(u * 2.2f - v * 2.7f)
+          }
+
+          for (i in 0 until vLines) {
+            val v = (i.toFloat() / (vLines - 1)) * 2f - 1f
+            val edgeFade = 0.28f + 0.72f * sin((i.toFloat() / (vLines - 1)) * pi)
+            path.reset()
+            for (s in 0..steps) {
+              val u = (s.toFloat() / steps) * 2f - 1f
+              val lx = evalTelaX(u, v)
+              val ly = evalTelaY(u, v)
+              val lz = evalTelaZ(u, v)
+              val px = projectX(lx, ly, lz, cosX, sinX, cosY, sinY, cx)
+              val py = projectY(lx, ly, lz, cosX, sinX, cosY, sinY, cy)
+              if (s == 0) path.moveTo(px, py) else path.lineTo(px, py)
+            }
+            drawDualPassPath(
+              glowAlpha = (baseGlow * edgeFade).toInt(),
+              coreAlpha = (baseCore * edgeFade * if (i % 5 == 0) 1.18f else 0.92f).toInt(),
+              coreWidth = if (i % 5 == 0) 1.32f else 0.85f,
+            )
+          }
+
+          for (j in 0 until uLines) {
+            val u = (j.toFloat() / (uLines - 1)) * 2f - 1f
+            val edgeFade = 0.28f + 0.72f * sin((j.toFloat() / (uLines - 1)) * pi)
+            path.reset()
+            for (s in 0..steps) {
+              val v = (s.toFloat() / steps) * 2f - 1f
+              val lx = evalTelaX(u, v)
+              val ly = evalTelaY(u, v)
+              val lz = evalTelaZ(u, v)
+              val px = projectX(lx, ly, lz, cosX, sinX, cosY, sinY, cx)
+              val py = projectY(lx, ly, lz, cosX, sinX, cosY, sinY, cy)
+              if (s == 0) path.moveTo(px, py) else path.lineTo(px, py)
+            }
+            drawDualPassPath(
+              glowAlpha = (baseGlow * 0.76f * edgeFade).toInt(),
+              coreAlpha = (baseCore * 0.84f * edgeFade).toInt(),
+              coreWidth = if (j % 5 == 0) 1.18f else 0.78f,
+            )
+          }
+        }
+
+        // Espiral toroidal 3D en perspectiva con red de anillos y meridianos retorcidos
+        BackgroundMeshShape.ESPIRAL -> {
+          val rings = 22
+          val meridians = 24
+          val steps = 64
+          val majorR = 0.92f
+          val minorR = 0.44f
+          val cosX = cos(0.58f)
+          val sinX = sin(0.58f)
+          val cosY = cos(-0.42f)
+          val sinY = sin(-0.42f)
+          val baseGlow = if (monochrome) 0 else 56
+          val baseCore = if (monochrome) 44 else 184
+
+          for (i in 0 until rings) {
+            val u = (i.toFloat() / rings) * pi * 2f
+            path.reset()
+            for (s in 0..steps) {
+              val v = (s.toFloat() / steps) * pi * 2f
+              val ripple = 1f + 0.16f * sin(u * 3f + v * 2f)
+              val rr = majorR + minorR * ripple * cos(v)
+              val lx = rr * cos(u + 0.25f * sin(v))
+              val ly = rr * sin(u + 0.25f * sin(v)) * 1.16f
+              val lz = minorR * ripple * sin(v) + 0.28f * cos(u * 2f)
+              val px = projectX(lx, ly, lz, cosX, sinX, cosY, sinY, cx)
+              val py = projectY(lx, ly, lz, cosX, sinX, cosY, sinY, cy)
+              if (s == 0) path.moveTo(px, py) else path.lineTo(px, py)
+            }
+            drawDualPassPath(
+              glowAlpha = (baseGlow * 0.85f).toInt(),
+              coreAlpha = (baseCore * if (i % 4 == 0) 1.12f else 0.88f).toInt(),
+              coreWidth = if (i % 4 == 0) 1.32f else 0.84f,
+            )
+          }
+
+          for (j in 0 until meridians) {
+            val v = (j.toFloat() / meridians) * pi * 2f
+            path.reset()
+            for (s in 0..steps) {
+              val u = (s.toFloat() / steps) * pi * 2f
+              val ripple = 1f + 0.16f * sin(u * 3f + v * 2f)
+              val rr = majorR + minorR * ripple * cos(v)
+              val lx = rr * cos(u + 0.25f * sin(v))
+              val ly = rr * sin(u + 0.25f * sin(v)) * 1.16f
+              val lz = minorR * ripple * sin(v) + 0.28f * cos(u * 2f)
+              val px = projectX(lx, ly, lz, cosX, sinX, cosY, sinY, cx)
+              val py = projectY(lx, ly, lz, cosX, sinX, cosY, sinY, cy)
+              if (s == 0) path.moveTo(px, py) else path.lineTo(px, py)
+            }
+            drawDualPassPath(
+              glowAlpha = (baseGlow * 0.65f).toInt(),
+              coreAlpha = (baseCore * 0.78f).toInt(),
+              coreWidth = if (j % 4 == 0) 1.15f else 0.76f,
+            )
+          }
+        }
+      }
+
+      bitmap.asImageBitmap()
+    }
+    .getOrNull()
+
+/**
+ * Hornea UNA sola vez la malla 3D "Ola" de contornos paralelos sobre lienzo transparente.
+ */
+internal fun bakeRibbonWireframeBitmap(
+  stops: List<Color>,
+  monochrome: Boolean,
+  widthPx: Int = RIBBON_BAKE_WIDTH,
+  heightPx: Int = RIBBON_BAKE_HEIGHT,
+): ImageBitmap? =
+  bakeMeshShapeBitmap(
+    shape = BackgroundMeshShape.OLA,
+    stops = stops,
+    monochrome = monochrome,
+    widthPx = widthPx,
+    heightPx = heightPx,
+  )
+
+private const val HUE_FILTER_TABLE_SIZE = 36
+private const val HUE_ROTATION_RANGE_DEG = 90f
+private const val DEFAULT_BEATS_PER_COLOR_BAR = 4.0f
+private const val BAR_HOLD_FRACTION = 0.75f
+
+private fun harmonicHueOffsetForBar(barIndex: Int, seedInt: Int): Float {
+  val idx = ((barIndex + seedInt) and 0x7fffffff) % 4
+  return when (idx) {
+    0 -> -48f
+    1 -> 0f
+    2 -> 46f
+    else -> 88f
+  }
+}
+
+/**
+ * Calcula la rotación armónica de tono (en grados) sincronizada a compases de BPM.
+ * Mantiene el color estable durante el 75% del compás y realiza un fundido smoothstep
+ * durante el último beat para evitar efecto estrobo.
+ */
+internal fun resolveBpmColorRotationDegrees(
+  beatCount: Float,
+  styleSeed: Float,
+  beatsPerColorBar: Float = DEFAULT_BEATS_PER_COLOR_BAR,
+): Float {
+  val safeBar = beatsPerColorBar.coerceAtLeast(1f)
+  val b = beatCount.coerceAtLeast(0f)
+  val barFloat = b / safeBar
+  val barIndex = floor(barFloat).toInt()
+  val localNorm = barFloat - barIndex
+  val seedInt = (styleSeed * 10f).toInt().coerceAtLeast(0)
+
+  val curDeg = harmonicHueOffsetForBar(barIndex, seedInt)
+  if (localNorm <= BAR_HOLD_FRACTION) return curDeg
+
+  val nextDeg = harmonicHueOffsetForBar(barIndex + 1, seedInt)
+  val x = ((localNorm - BAR_HOLD_FRACTION) / (1f - BAR_HOLD_FRACTION)).coerceIn(0f, 1f)
+  val smooth = x * x * (3f - 2f * x)
+  return curDeg + (nextDeg - curDeg) * smooth
+}
+
+/**
+ * Índice primitivo dentro de la tabla pre-asignada de `ColorFilter` para Zero-GC por frame.
+ */
+internal fun resolveBpmHueSlotIndex(
+  beatCount: Float,
+  styleSeed: Float,
+  beatsPerColorBar: Float = DEFAULT_BEATS_PER_COLOR_BAR,
+  tableSize: Int = HUE_FILTER_TABLE_SIZE,
+): Int {
+  val safeSize = tableSize.coerceAtLeast(1)
+  val deg = resolveBpmColorRotationDegrees(beatCount, styleSeed, beatsPerColorBar)
+  val norm = ((deg + HUE_ROTATION_RANGE_DEG) / (HUE_ROTATION_RANGE_DEG * 2f)).coerceIn(0f, 1f)
+  return (norm * (safeSize - 1)).roundToInt().coerceIn(0, safeSize - 1)
+}
+
+internal fun resolveBpmHaloPaletteIndex(
+  beatCount: Float,
+  styleSeed: Float,
+  beatsPerColorBar: Float = DEFAULT_BEATS_PER_COLOR_BAR,
+): Int {
+  val safeBar = beatsPerColorBar.coerceAtLeast(1f)
+  val barIndex = floor(beatCount.coerceAtLeast(0f) / safeBar).toInt()
+  val seedInt = (styleSeed * 10f).toInt().coerceAtLeast(0)
+  return ((barIndex + seedInt) and 0x7fffffff) % 3
+}
+
+internal fun resolveBpmBarTransitionBlend(
+  beatCount: Float,
+  beatsPerColorBar: Float = DEFAULT_BEATS_PER_COLOR_BAR,
+): Float {
+  val safeBar = beatsPerColorBar.coerceAtLeast(1f)
+  val barFloat = beatCount.coerceAtLeast(0f) / safeBar
+  val localNorm = barFloat - floor(barFloat)
+  if (localNorm <= BAR_HOLD_FRACTION) return 0f
+  val x = ((localNorm - BAR_HOLD_FRACTION) / (1f - BAR_HOLD_FRACTION)).coerceIn(0f, 1f)
+  return x * x * (3f - 2f * x)
+}
+
+/**
+ * Pre-construye UNA sola vez una tabla de filtros `ColorMatrix` de rotación de tono
+ * preservando luminancia (matriz W3C) para evitar cualquier asignación en tiempo de dibujo.
+ */
+private fun buildHueRotationColorFilterTable(steps: Int = HUE_FILTER_TABLE_SIZE): List<ColorFilter> {
+  val safeSteps = steps.coerceAtLeast(2)
+  val list = ArrayList<ColorFilter>(safeSteps)
+  for (i in 0 until safeSteps) {
+    val norm = i.toFloat() / (safeSteps - 1)
+    val deg = -HUE_ROTATION_RANGE_DEG + norm * (HUE_ROTATION_RANGE_DEG * 2f)
+    val rad = deg * (PI.toFloat() / 180f)
+    val c = cos(rad)
+    val s = sin(rad)
+    val matrix =
+      ColorMatrix(
+        floatArrayOf(
+          0.213f + c * 0.787f - s * 0.213f,
+          0.715f - c * 0.715f - s * 0.715f,
+          0.072f - c * 0.072f + s * 0.928f,
+          0f,
+          0f,
+          0.213f - c * 0.213f + s * 0.143f,
+          0.715f + c * 0.285f + s * 0.140f,
+          0.072f - c * 0.072f - s * 0.283f,
+          0f,
+          0f,
+          0.213f - c * 0.213f - s * 0.787f,
+          0.715f - c * 0.715f + s * 0.715f,
+          0.072f + c * 0.928f + s * 0.072f,
+          0f,
+          0f,
+          0f,
+          0f,
+          0f,
+          1f,
+          0f,
+        )
+      )
+    list.add(ColorFilter.colorMatrix(matrix))
+  }
+  return list
+}
+
+@Composable
+private fun PrebakedRibbonWireframeOverlay(
+  adaptivePalette: AdaptiveTrackPalette,
+  visualState: NanoBananaVisualState,
+  reactiveSignal: AudioReactiveSignal?,
+  styleSeed: Float,
+) {
+  val monoBitmap = remember { bakeMeshShapeBitmap(BackgroundMeshShape.OLA, emptyList(), monochrome = true) }
+  val colorBitmaps =
+    remember(adaptivePalette.cacheKey) {
+      BackgroundMeshShape.entries.map { shape ->
+        bakeMeshShapeBitmap(shape, adaptivePalette.stops, monochrome = false)
+      }
+    }
+  val hueFilters = remember { buildHueRotationColorFilterTable() }
+
+  // 1 solo halo radial (reduce overdraw frente a 3 halos apilados a pantalla completa)
+  val singleHaloBrush =
+    remember(adaptivePalette.cacheKey) {
+      Brush.radialGradient(
+        colorStops =
+          arrayOf(
+            0.0f to adaptivePalette.secondary.copy(alpha = 0.28f),
+            0.46f to adaptivePalette.primary.copy(alpha = 0.12f),
+            0.82f to GeminiBlueLight.copy(alpha = 0.04f),
+            1.0f to Color.Transparent,
+          )
+      )
+    }
+
+  val amoledVignetteBrush =
+    remember {
+      Brush.verticalGradient(
+        colorStops =
+          arrayOf(
+            0.0f to MonolithBlack.copy(alpha = 0.72f),
+            0.22f to Color.Transparent,
+            0.66f to Color.Transparent,
+            0.88f to MonolithBlack.copy(alpha = 0.80f),
+            1.0f to MonolithBlack.copy(alpha = 0.94f),
+          )
+      )
+    }
+
+  Box(modifier = Modifier.fillMaxSize().testTag("hifi_ribbon_wireframe_layer")) {
+    // 1 solo halo ambiental reactivo al beat detrás del dial
+    Box(
+      modifier =
+        Modifier.fillMaxSize()
+          .graphicsLayer {
+            val p = visualState.presenceState.value
+            val e = visualState.energyState.value
+            val beat = reactiveSignal?.beatPulseState?.value ?: (e * e)
+            alpha = (p * (0.36f + 0.42f * e + 0.22f * beat)).coerceIn(0f, 1f)
+            val s = 0.95f + (0.13f * e + 0.08f * beat) * p
+            scaleX = s
+            scaleY = s
+          }
+          .background(singleHaloBrush)
+    )
+
+    // Capa monocroma Titanium serena cuando está pausado o en modo ahorro estático
+    if (monoBitmap != null) {
+      Image(
+        bitmap = monoBitmap,
+        contentDescription = null,
+        contentScale = ContentScale.Crop,
+        modifier =
+          Modifier.fillMaxSize().graphicsLayer {
+            val t = visualState.phaseSecState.value
+            val p = visualState.presenceState.value
+            val e = visualState.energyState.value
+            val scale = 1.06f + 0.032f * p * e
+            scaleX = scale
+            scaleY = scale
+            translationX = sin(t * 0.28f + styleSeed) * size.width * 0.020f * p
+            translationY = cos(t * 0.21f + styleSeed) * size.height * 0.015f * p
+            alpha = (0.78f * (1f - p * 0.82f)).coerceIn(0.0f, 0.78f)
+          },
+      )
+    }
+
+    // 1 único Canvas GPU (en vez de 4 capas con perspectiva offscreen): solo dibuja la forma activa y,
+    // durante los 1.8 s de transición, la entrante. Fluido a 60/120 fps.
+    Canvas(
+      modifier =
+        Modifier.fillMaxSize().graphicsLayer {
+          val t = visualState.phaseSecState.value
+          val p = visualState.presenceState.value
+          val e = visualState.energyState.value
+          val beat = reactiveSignal?.beatPulseState?.value ?: (e * e)
+          val stereo = reactiveSignal?.stereoSpreadState?.value ?: 0f
+
+          val dynamicAlpha = (p * (0.48f + 0.34f * e + 0.18f * beat)).coerceIn(0f, 1.0f)
+          alpha = dynamicAlpha
+          if (dynamicAlpha > 0.001f) {
+            val scale = (1.06f + (0.072f * e + 0.046f * beat) * p).coerceAtLeast(1.02f)
+            scaleX = scale
+            scaleY = scale
+            rotationZ = (sin(t * 0.24f + styleSeed) * 5.2f + stereo * 3.8f + beat * 1.1f) * p
+            translationX = (sin(t * 0.31f + styleSeed) * size.width * 0.026f + stereo * size.width * 0.024f) * p
+            translationY = (cos(t * 0.23f + styleSeed) * size.height * 0.018f - (e * 0.012f + beat * 0.010f) * size.height) * p
+          }
+        }
+    ) {
+      val p = visualState.presenceState.value
+      if (p <= 0.001f) return@Canvas
+
+      val canvasW = size.width
+      val canvasH = size.height
+      if (canvasW <= 0f || canvasH <= 0f) return@Canvas
+
+      val t = visualState.phaseSecState.value
+      val curIdx = resolveMeshMorphCurrentIndex(t, styleSeed)
+      val nextIdx = resolveMeshMorphNextIndex(t, styleSeed)
+      val blend = resolveMeshMorphBlend(t)
+      val beatCount = reactiveSignal?.beatCountState?.value ?: (t * (118f / 60f))
+      val activeFilter = hueFilters[resolveBpmHueSlotIndex(beatCount, styleSeed)]
+
+      val curBmp = colorBitmaps.getOrNull(curIdx)
+      if (curBmp != null) {
+        val bmpW = curBmp.width.toFloat()
+        val bmpH = curBmp.height.toFloat()
+        val cropScale = maxOf(canvasW / bmpW, canvasH / bmpH)
+        val dstW = (bmpW * cropScale).roundToInt()
+        val dstH = (bmpH * cropScale).roundToInt()
+        val dstX = ((canvasW - dstW) * 0.5f).roundToInt()
+        val dstY = ((canvasH - dstH) * 0.5f).roundToInt()
+        drawImage(
+          image = curBmp,
+          dstOffset = IntOffset(dstX, dstY),
+          dstSize = IntSize(dstW, dstH),
+          alpha = (1f - blend).coerceIn(0f, 1f),
+          colorFilter = activeFilter,
+        )
+      }
+
+      if (blend > 0.001f && nextIdx != curIdx) {
+        val nextBmp = colorBitmaps.getOrNull(nextIdx)
+        if (nextBmp != null) {
+          val bmpW = nextBmp.width.toFloat()
+          val bmpH = nextBmp.height.toFloat()
+          val cropScale = maxOf(canvasW / bmpW, canvasH / bmpH)
+          val dstW = (bmpW * cropScale).roundToInt()
+          val dstH = (bmpH * cropScale).roundToInt()
+          val dstX = ((canvasW - dstW) * 0.5f).roundToInt()
+          val dstY = ((canvasH - dstH) * 0.5f).roundToInt()
+          drawImage(
+            image = nextBmp,
+            dstOffset = IntOffset(dstX, dstY),
+            dstSize = IntSize(dstW, dstH),
+            alpha = blend.coerceIn(0f, 1f),
+            colorFilter = activeFilter,
+          )
+        }
+      }
+    }
+
+    // Viñeta AMOLED #000000 para máxima legibilidad en barra superior, centro y transporte
+    Box(modifier = Modifier.fillMaxSize().background(amoledVignetteBrush))
+  }
+}
+
+/**
+ * Fondo decorativo estático (0 corrutinas, 0 frames de animación) que reutiliza la malla
+ * 3D "Ola" pre-renderizada para unificar la identidad visual en Biblioteca, DSP y Viernes.
+ */
+@Composable
+fun HiFiAmbientRibbonBackdrop(
+  modifier: Modifier = Modifier,
+  alpha: Float = 0.26f,
+  accentColor: Color = GeminiBlue,
+) {
+  val ribbonBitmap =
+    remember(accentColor) {
+      bakeRibbonWireframeBitmap(
+        stops =
+          listOf(
+            accentColor.copy(alpha = 0.65f),
+            GeminiBlueLight.copy(alpha = 0.42f),
+            TitaniumAccent.copy(alpha = 0.30f),
+            accentColor.copy(alpha = 0.18f),
+          ),
+        monochrome = false,
+      )
+    }
+
+  val fadeMask =
+    remember {
+      Brush.verticalGradient(
+        colorStops =
+          arrayOf(
+            0.0f to MonolithBlack.copy(alpha = 0.25f),
+            0.35f to Color.Transparent,
+            0.72f to MonolithBlack.copy(alpha = 0.85f),
+            1.0f to MonolithBlack,
+          )
+      )
+    }
+
+  Box(modifier = modifier.fillMaxSize()) {
+    if (ribbonBitmap != null) {
+      Image(
+        bitmap = ribbonBitmap,
+        contentDescription = null,
+        contentScale = ContentScale.Crop,
+        modifier =
+          Modifier.fillMaxSize().graphicsLayer {
+            this.alpha = alpha.coerceIn(0f, 1f)
+            scaleX = 1.08f
+            scaleY = 1.08f
+          },
+      )
+    }
+    Box(modifier = Modifier.fillMaxSize().background(fadeMask))
   }
 }
 

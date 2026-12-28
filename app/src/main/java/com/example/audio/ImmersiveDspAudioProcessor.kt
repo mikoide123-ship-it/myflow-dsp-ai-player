@@ -459,10 +459,10 @@ class ImmersiveDspAudioProcessor : BaseAudioProcessor() {
   private fun recalculateTimeConstantsAndStaticFilters() {
     val sr = sampleRateHz.toDouble()
 
-    // One-pole smoothing de ~12 ms por muestra y por sub-bloque (precalculado UNA SOLA VEZ aquí)
-    smoothAlpha = (1.0 - exp(-1.0 / (0.012 * sr))).toFloat().coerceIn(0.0001f, 0.25f)
+    // One-pole smoothing ágil de ~8 ms por muestra y por sub-bloque (cambio A/B inmediato sin clics)
+    smoothAlpha = (1.0 - exp(-1.0 / (0.008 * sr))).toFloat().coerceIn(0.0001f, 0.25f)
     blockAlpha =
-      (1.0 - exp(-CONTROL_UPDATE_STRIDE.toDouble() / (0.012 * sr))).toFloat().coerceIn(0.01f, 0.65f)
+      (1.0 - exp(-CONTROL_UPDATE_STRIDE.toDouble() / (0.008 * sr))).toFloat().coerceIn(0.01f, 0.65f)
 
     // Constantes del limitador Soft-Knee: attack ~1.5 ms, release ~60 ms
     limiterAttackCoeff =
@@ -471,11 +471,11 @@ class ImmersiveDspAudioProcessor : BaseAudioProcessor() {
       (1.0 - exp(-1.0 / (LIMITER_RELEASE_SEC * sr))).toFloat().coerceIn(0.00005f, 0.1f)
 
     // Filtros estáticos de la cadena psicoacústica (calculados únicamente en onConfigure)
-    subExtractFilter.configure(BiquadFilter.Type.LOW_PASS, sr, 90.0, 0.70710678)
-    harmonicBandFilter.configure(BiquadFilter.Type.BAND_PASS, sr, 175.0, 1.15)
+    subExtractFilter.configure(BiquadFilter.Type.LOW_PASS, sr, 95.0, 0.70710678)
+    harmonicBandFilter.configure(BiquadFilter.Type.BAND_PASS, sr, 155.0, 0.95)
     bassMonoLpf.configure(BiquadFilter.Type.LOW_PASS, sr, 120.0, 0.70710678)
     crossfeedIldLpf.configure(BiquadFilter.Type.LOW_PASS, sr, 2500.0, 0.70710678)
-    erDampingLpf.configure(BiquadFilter.Type.LOW_PASS, sr, 5000.0, 0.70710678)
+    erDampingLpf.configure(BiquadFilter.Type.LOW_PASS, sr, 4400.0, 0.70710678)
 
     // Taps de retardo exactos en muestras para la frecuencia de muestreo real del track
     crossfeedDelaySamples = ((sr * 0.00048).toInt()).coerceIn(4, crossfeedBufSize - 2)
@@ -726,12 +726,12 @@ class ImmersiveDspAudioProcessor : BaseAudioProcessor() {
       val subL = subExtractFilter.processLeft(left)
       val subR = subExtractFilter.processRight(right)
 
-      val drive = 1.6f + 1.5f * bassAmt
+      val drive = 1.85f + 2.15f * bassAmt
       val drivenL = subL * drive
       val drivenR = subR * drive
 
-      val satRawL = fastTanh(drivenL + 0.14f * drivenL * drivenL)
-      val satRawR = fastTanh(drivenR + 0.14f * drivenR * drivenR)
+      val satRawL = fastTanh(drivenL + 0.16f * drivenL * drivenL)
+      val satRawR = fastTanh(drivenR + 0.16f * drivenR * drivenR)
 
       val dcL = satRawL - dcBlockPrevInL + 0.995f * dcBlockPrevOutL
       dcBlockPrevInL = satRawL
@@ -743,7 +743,7 @@ class ImmersiveDspAudioProcessor : BaseAudioProcessor() {
 
       val harmL = harmonicBandFilter.processLeft(dcL)
       val harmR = harmonicBandFilter.processRight(dcR)
-      val harmMix = 0.14f * bassAmt
+      val harmMix = 0.30f * bassAmt
       left += harmL * harmMix
       right += harmR * harmMix
     }
@@ -763,7 +763,7 @@ class ImmersiveDspAudioProcessor : BaseAudioProcessor() {
       val highR = dryR - lowR
       val lowMono = (lowL + lowR) * 0.5f
 
-      // Parámetros acústicos Zero-GC específicos del modo espacial activo
+      // Parámetros acústicos Zero-GC específicos y claramente diferenciados por modo
       val mode = localSpatialModeOrdinal
       val widthMult: Float
       val crossfeedScale: Float
@@ -777,10 +777,10 @@ class ImmersiveDspAudioProcessor : BaseAudioProcessor() {
       val tap3R: Int
       when (mode) {
         MODE_ORDINAL_3D -> {
-          widthMult = 0.68f
-          crossfeedScale = 1.32f
-          erMixBase = 0.035f
-          erMixWidthScale = 0.065f
+          widthMult = 0.72f
+          crossfeedScale = 1.60f
+          erMixBase = 0.08f
+          erMixWidthScale = 0.10f
           tap1L = er3dTap1L
           tap2L = er3dTap2L
           tap3L = er3dTap3L
@@ -789,10 +789,10 @@ class ImmersiveDspAudioProcessor : BaseAudioProcessor() {
           tap3R = er3dTap3R
         }
         MODE_ORDINAL_360 -> {
-          widthMult = 1.18f
-          crossfeedScale = 0.80f
-          erMixBase = 0.055f
-          erMixWidthScale = 0.095f
+          widthMult = 1.85f
+          crossfeedScale = 0.65f
+          erMixBase = 0.16f
+          erMixWidthScale = 0.20f
           tap1L = er360Tap1L
           tap2L = er360Tap2L
           tap3L = er360Tap3L
@@ -801,10 +801,10 @@ class ImmersiveDspAudioProcessor : BaseAudioProcessor() {
           tap3R = er360Tap3R
         }
         MODE_ORDINAL_LIVE_AUDITORIUM -> {
-          widthMult = 0.96f
-          crossfeedScale = 0.92f
-          erMixBase = 0.115f
-          erMixWidthScale = 0.145f
+          widthMult = 1.42f
+          crossfeedScale = 0.85f
+          erMixBase = 0.24f
+          erMixWidthScale = 0.28f
           tap1L = erHallTap1L
           tap2L = erHallTap2L
           tap3L = erHallTap3L
@@ -814,10 +814,10 @@ class ImmersiveDspAudioProcessor : BaseAudioProcessor() {
         }
         else -> {
           // MODE_ORDINAL_THX (calibración de cine de referencia)
-          widthMult = 0.85f
-          crossfeedScale = 1.0f
-          erMixBase = 0.040f
-          erMixWidthScale = 0.080f
+          widthMult = 1.15f
+          crossfeedScale = 1.05f
+          erMixBase = 0.11f
+          erMixWidthScale = 0.14f
           tap1L = erTap1L
           tap2L = erTap2L
           tap3L = erTap3L
@@ -846,7 +846,7 @@ class ImmersiveDspAudioProcessor : BaseAudioProcessor() {
 
       val ildFromL = crossfeedIldLpf.processLeft(delayedL)
       val ildFromR = crossfeedIldLpf.processRight(delayedR)
-      val cfAmt = (smoothedCrossfeed * crossfeedScale).coerceIn(0.04f, 0.24f)
+      val cfAmt = (smoothedCrossfeed * crossfeedScale).coerceIn(0.04f, 0.30f)
       val cfNorm = 1.0f / (1.0f + cfAmt * 0.5f)
       val binauralL = (widenedL + ildFromR * cfAmt) * cfNorm
       val binauralR = (widenedR + ildFromL * cfAmt) * cfNorm
@@ -866,7 +866,7 @@ class ImmersiveDspAudioProcessor : BaseAudioProcessor() {
       val rawRefR = er1R * 0.48f + er2R * 0.34f - er3R * 0.22f
       val dampedRefL = erDampingLpf.processLeft(rawRefL)
       val dampedRefR = erDampingLpf.processRight(rawRefR)
-      val hallFeedback = if (mode == MODE_ORDINAL_LIVE_AUDITORIUM) 0.18f else 0.0f
+      val hallFeedback = if (mode == MODE_ORDINAL_LIVE_AUDITORIUM) 0.34f else 0.0f
       erDelayL[wEr] = flushDenormal(binauralL + dampedRefR * hallFeedback)
       erDelayR[wEr] = flushDenormal(binauralR + dampedRefL * hallFeedback)
       erWriteIdx = (wEr + 1) and maskEr
@@ -992,18 +992,10 @@ class ImmersiveDspAudioProcessor : BaseAudioProcessor() {
 
     val autoCompDb =
       if (localTargetAutoPreAmpEnabled) {
-        val bassTrimDb = localTargetBassAmount * 2.0f
-        val spatialTrimDb =
-          if (localTargetSpatialEnabled) {
-            when (localSpatialModeOrdinal) {
-              MODE_ORDINAL_360, MODE_ORDINAL_LIVE_AUDITORIUM -> 0.8f
-              else -> 0.5f
-            }
-          } else {
-            0f
-          }
-        val peakBoostDb = max(maxPosBandDb, bassTrimDb) + spatialTrimDb
-        if (peakBoostDb > 0.05f) (-peakBoostDb).coerceIn(-12.0f, 0.0f) else 0.0f
+        val bassTrimDb = localTargetBassAmount * 1.4f
+        val spatialTrimDb = if (localTargetSpatialEnabled) 0.4f else 0.0f
+        val rawAutoDb = (max(maxPosBandDb, bassTrimDb) + spatialTrimDb) * 0.68f
+        if (rawAutoDb > 0.05f) (-rawAutoDb).coerceIn(-7.5f, 0.0f) else 0.0f
       } else {
         0.0f
       }
@@ -1015,7 +1007,7 @@ class ImmersiveDspAudioProcessor : BaseAudioProcessor() {
 
   /**
    * Actualiza coeficientes de filtros Biquad exclusivamente cuando existe un dirty-flag o una
-   * rampa de suavizado activa (~12 ms). En estado estacionario no realiza trabajo alguno.
+   * rampa de suavizado activa (~8 ms). En estado estacionario no realiza trabajo alguno.
    */
   private fun updateParameterizedFilters(forceAll: Boolean) {
     val sr = sampleRateHz.toDouble()
@@ -1047,8 +1039,8 @@ class ImmersiveDspAudioProcessor : BaseAudioProcessor() {
       }
     }
 
-    // 2. Filtro Low-Shelf Sub-Bass 60 Hz (Q = 0.8, 0..+7.5 dB)
-    val targetBassDb = localTargetBassAmount * 7.5f
+    // 2. Filtro Low-Shelf Sub-Bass 62 Hz (Q = 0.78, 0..+10.5 dB)
+    val targetBassDb = localTargetBassAmount * 10.5f
     val bassDiff = targetBassDb - currentBassShelfDb
     if (forceAll || bassDirty || abs(bassDiff) > 0.015f) {
       currentBassShelfDb =
@@ -1062,8 +1054,8 @@ class ImmersiveDspAudioProcessor : BaseAudioProcessor() {
       bassShelfFilter.configure(
         type = BiquadFilter.Type.LOW_SHELF,
         sampleRate = sr,
-        frequencyHz = 60.0,
-        q = 0.8,
+        frequencyHz = 62.0,
+        q = 0.78,
         gainDb = currentBassShelfDb.toDouble(),
       )
     }
@@ -1071,14 +1063,14 @@ class ImmersiveDspAudioProcessor : BaseAudioProcessor() {
     // 3. Filtro High-Shelf Aire Hi-Res 11 kHz (ajustado según modo espacial activo)
     val modeAirOffset =
       when (localSpatialModeOrdinal) {
-        MODE_ORDINAL_3D -> 0.3f
-        MODE_ORDINAL_360 -> 0.2f
-        MODE_ORDINAL_LIVE_AUDITORIUM -> -0.35f
-        else -> 0.0f
+        MODE_ORDINAL_3D -> 1.0f
+        MODE_ORDINAL_360 -> 1.8f
+        MODE_ORDINAL_LIVE_AUDITORIUM -> -0.2f
+        else -> 1.4f
       }
     val targetAirDb =
       if (localTargetSpatialEnabled) {
-        (1.5f + localTargetSpatialWidth * 1.0f + targetAirExtraDb + modeAirOffset).coerceIn(0.0f, 3.0f)
+        (1.5f + localTargetSpatialWidth * 1.0f + targetAirExtraDb + modeAirOffset).coerceIn(0.0f, 4.2f)
       } else {
         targetAirExtraDb.coerceIn(0.0f, 2.0f)
       }

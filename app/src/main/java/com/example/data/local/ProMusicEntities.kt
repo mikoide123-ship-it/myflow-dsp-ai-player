@@ -44,6 +44,7 @@ data class TrackTagOverrideEntity(
   val album: String,
   val genre: String,
   val bpm: Int,
+  val customArtworkUri: String? = null,
   val updatedAt: Long = System.currentTimeMillis(),
 )
 

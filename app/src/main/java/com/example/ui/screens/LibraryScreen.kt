@@ -79,14 +79,16 @@ import com.example.ui.components.AddStreamDialog
 import com.example.ui.components.AddToPlaylistDialog
 import com.example.ui.components.AudiusStreamingContent
 import com.example.ui.components.CreatePlaylistDialog
+import com.example.ui.components.GeminiLiveDot
+import com.example.ui.components.HiFiAmbientRibbonBackdrop
 import com.example.ui.components.LibraryOverflowButton
 import com.example.ui.components.LibrarySourceSegmentedControl
 import com.example.ui.components.PerfilSheet
 import com.example.ui.components.ProfileAvatarButton
-import com.example.ui.components.RoseQuartzLiveDot
 import com.example.ui.components.TagEditorDialog
 import com.example.ui.components.TrackArtwork
 import com.example.ui.components.TrackRowItem
+import com.example.ui.theme.GeminiBlueBorderSubtle
 import com.example.ui.theme.InkPrimary
 import com.example.ui.theme.InkSecondary
 import com.example.ui.theme.InkTertiary
@@ -125,6 +127,8 @@ fun LibraryScreen(
   onSignOutProfile: () -> Unit,
   modifier: Modifier = Modifier,
   onSearchSubmit: () -> Unit = {},
+  onUpdateTrackArtwork: (Track, android.net.Uri) -> Unit = { _, _ -> },
+  onClearTrackArtwork: (Track) -> Unit = {},
 ) {
   val focusManager = LocalFocusManager.current
   var selectedAlbum by remember { mutableStateOf<String?>(null) }
@@ -144,8 +148,10 @@ fun LibraryScreen(
   }
 
   Box(modifier = modifier.fillMaxSize().background(MonolithBlack)) {
+    HiFiAmbientRibbonBackdrop(alpha = 0.16f)
+
     Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
-      // Top Bar editorial Obsidian Monolith (optimizada para 360dp a 412dp+ sin empalmes)
+      // Top Bar editorial Obsidian Hi-Fi (optimizada para 360dp a 412dp+ sin empalmes)
       BoxWithConstraints(
         modifier =
           Modifier.fillMaxWidth()
@@ -183,7 +189,7 @@ fun LibraryScreen(
                   .background(if (isOffline) MonolithSurfaceActive else MonolithSurface)
                   .border(
                     width = 0.75.dp,
-                    color = if (isOffline) MonolithHairlineSelected else MonolithHairline,
+                    color = if (isOffline) MonolithHairlineSelected else GeminiBlueBorderSubtle,
                     shape = RoundedCornerShape(50),
                   )
                   .clickable { onToggleOfflineMode(!isOffline) }
@@ -200,7 +206,7 @@ fun LibraryScreen(
                       .background(InkTertiary)
                 )
               } else {
-                RoseQuartzLiveDot(dotSize = 5.dp, haloSize = 11.dp)
+                GeminiLiveDot(dotSize = 5.dp, haloSize = 11.dp)
               }
               Text(
                 text = if (isOffline) "Sin red" else "En línea",
@@ -227,7 +233,7 @@ fun LibraryScreen(
                     Modifier.size(34.dp)
                       .clip(CircleShape)
                       .background(MonolithSurface)
-                      .border(0.75.dp, MonolithHairline, CircleShape),
+                      .border(0.75.dp, GeminiBlueBorderSubtle, CircleShape),
                   contentAlignment = Alignment.Center,
                 ) {
                   Icon(
@@ -800,6 +806,8 @@ fun LibraryScreen(
       track = target,
       onDismiss = { trackForTagEdit = null },
       onSave = { t, a, al, g, bpm -> onSaveTagEdit(target.id, t, a, al, g, bpm) },
+      onPickCustomArtwork = { uri -> onUpdateTrackArtwork(target, uri) },
+      onClearCustomArtwork = { onClearTrackArtwork(target) },
     )
   }
 

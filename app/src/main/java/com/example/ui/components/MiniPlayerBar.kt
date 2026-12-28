@@ -36,17 +36,19 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.model.Track
 import com.example.model.TrackSource
+import com.example.ui.theme.GeminiBlue
+import com.example.ui.theme.GeminiBlueBorder
+import com.example.ui.theme.GeminiBlueBorderSubtle
+import com.example.ui.theme.GeminiBlueLight
 import com.example.ui.theme.InkPrimary
 import com.example.ui.theme.InkSecondary
-import com.example.ui.theme.MonolithDockSurface
 import com.example.ui.theme.MonolithHairline
-import com.example.ui.theme.RoseQuartz
-import com.example.ui.theme.TitaniumAccent
+import com.example.ui.theme.ObsidianGlassSurface
 
 /**
- * Mini-Reproductor persistente Obsidian Monolith.
- * Superficie mate #0B0D12 con borde hairline 0.75.dp, destello perimetral en rosa cuarzo,
- * portada 42.dp, título limpio con marquee y barra de progreso titanio-rosa cuarzo.
+ * Mini-Reproductor persistente Obsidian Hi-Fi.
+ * Superficie mate #0B0B0E con borde hairline Azul Gemini sutil, destello perimetral,
+ * portada 42.dp, título limpio con marquee y barra de progreso en degradado Azul Gemini.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -72,11 +74,11 @@ fun MiniPlayerBar(
         .padding(horizontal = 14.dp, vertical = 8.dp)
         .shadow(elevation = 10.dp, shape = cardShape, clip = false)
         .clip(cardShape)
-        .background(MonolithDockSurface)
-        .border(0.75.dp, MonolithHairline, cardShape)
+        .background(ObsidianGlassSurface)
+        .border(0.75.dp, if (isPlaying) GeminiBlueBorderSubtle else MonolithHairline, cardShape)
         .obsidianContourShimmer(
           cornerRadius = 14.dp,
-          intensity = if (isPlaying && !staticVisualMode) 1.0f else 0f,
+          intensity = if (isPlaying && !staticVisualMode) 0.90f else 0f,
           enabled = isPlaying && !staticVisualMode,
         )
         .testTag("mini_player_card")
@@ -126,16 +128,28 @@ fun MiniPlayerBar(
           modifier =
             Modifier.minimumInteractiveComponentSize().testTag("mini_play_pause_button"),
         ) {
-          Icon(
-            imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-            contentDescription = if (isPlaying) "Pausar reproducción" else "Reproducir pista",
-            tint = InkPrimary,
-            modifier = Modifier.size(26.dp),
-          )
+          Box(
+            modifier =
+              Modifier.size(34.dp)
+                .clip(RoundedCornerShape(50))
+                .border(
+                  width = 1.dp,
+                  color = if (isPlaying) GeminiBlueBorder else MonolithHairline,
+                  shape = RoundedCornerShape(50),
+                ),
+            contentAlignment = Alignment.Center,
+          ) {
+            Icon(
+              imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+              contentDescription = if (isPlaying) "Pausar reproducción" else "Reproducir pista",
+              tint = if (isPlaying) GeminiBlueLight else InkPrimary,
+              modifier = Modifier.size(20.dp),
+            )
+          }
         }
       }
 
-      // Barra de progreso minimalista de 2.dp en titanio con matiz final rosa cuarzo
+      // Barra de progreso minimalista de 2.dp en degradado Azul Gemini
       Box(
         modifier =
           Modifier.fillMaxWidth()
@@ -147,7 +161,7 @@ fun MiniPlayerBar(
             Modifier.fillMaxWidth(progress)
               .height(2.dp)
               .clip(RoundedCornerShape(topEnd = 2.dp, bottomEnd = 2.dp))
-              .background(Brush.horizontalGradient(listOf(TitaniumAccent, RoseQuartz)))
+              .background(Brush.horizontalGradient(listOf(GeminiBlue, GeminiBlueLight)))
         )
       }
     }
