@@ -7,7 +7,7 @@ import com.example.data.local.SettingsDataStore
 import com.example.model.LaserMode
 import com.example.ui.components.LaserAudioReactiveEngine
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -37,7 +37,7 @@ class MyFlowStateAndLaserUnitTest {
   }
 
   @Test
-  fun `updateBandLevel clamps millibels to -1200_1200 and marks manual preset`() = runTest {
+  fun `updateBandLevel clamps millibels to -1200_1200 and marks manual preset`() = runBlocking {
     store.updateBandLevel(bandIndex = 0, levelMb = 5000)
     store.updateBandLevel(bandIndex = 9, levelMb = -5000)
     store.updateBandLevel(bandIndex = 4, levelMb = 350)
@@ -50,7 +50,7 @@ class MyFlowStateAndLaserUnitTest {
   }
 
   @Test
-  fun `updateBandLevel ignores invalid indices outside 0_9`() = runTest {
+  fun `updateBandLevel ignores invalid indices outside 0_9`() = runBlocking {
     val flat = DspPresets.findById(DspPresets.ID_FLAT)!!
     store.applyPresetProfile(flat)
 
@@ -63,7 +63,7 @@ class MyFlowStateAndLaserUnitTest {
   }
 
   @Test
-  fun `applyPresetProfile updates all 10 bands bass boost and spatial state`() = runTest {
+  fun `applyPresetProfile updates all 10 bands bass boost and spatial state`() = runBlocking {
     val bassArena = DspPresets.findById(DspPresets.ID_BASS_ARENA)!!
     store.applyPresetProfile(bassArena)
 
@@ -77,7 +77,7 @@ class MyFlowStateAndLaserUnitTest {
   }
 
   @Test
-  fun `setPreAmpDb clamps finite values and resets NaN or Infinity to zero`() = runTest {
+  fun `setPreAmpDb clamps finite values and resets NaN or Infinity to zero`() = runBlocking {
     store.setPreAmpDb(25.0f)
     assertEquals(6.0f, store.dspSettings.first().preAmpDb, 0.001f)
 
@@ -92,7 +92,7 @@ class MyFlowStateAndLaserUnitTest {
   }
 
   @Test
-  fun `laser preferences update StateFlow cleanly for mode and switches`() = runTest {
+  fun `laser preferences update StateFlow cleanly for mode and switches`() = runBlocking {
     store.setLaserEnabled(false)
     store.setLaserMode(LaserMode.BEAMS)
     store.setLaserBassStrobeEnabled(false)
@@ -104,7 +104,7 @@ class MyFlowStateAndLaserUnitTest {
   }
 
   @Test
-  fun `laser numeric sliders clamp out-of-bounds and sanitize non-finite inputs`() = runTest {
+  fun `laser numeric sliders clamp out-of-bounds and sanitize non-finite inputs`() = runBlocking {
     store.setLaserIntensity(2.5f)
     store.setLaserStrobeIntensity(-0.5f)
     store.setLaserReactivitySensitivity(0.01f)

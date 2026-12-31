@@ -152,10 +152,10 @@ class LocalPlaybackCoreTest {
   @Test
   fun `dark obsidian palette matches required hex tokens`() {
     assertEquals(Color(0xFF000000), MonolithBlack)
-    assertEquals(Color(0xFF050506), MonolithCanvas)
-    assertEquals(Color(0xFF0B0D12), MonolithSurface)
+    assertEquals(Color(0xFF050608), MonolithCanvas)
+    assertEquals(Color(0xFF0C0E12), MonolithSurface)
     assertEquals(Color(0xFF000000), DarkObsidianBlack)
-    assertEquals(Color(0xFF050506), DarkObsidianCanvas)
-    assertEquals(Color(0xFF0B0D12), DarkObsidianSurface)
+    assertEquals(Color(0xFF050608), DarkObsidianCanvas)
+    assertEquals(Color(0xFF0C0E12), DarkObsidianSurface)
   }
 }

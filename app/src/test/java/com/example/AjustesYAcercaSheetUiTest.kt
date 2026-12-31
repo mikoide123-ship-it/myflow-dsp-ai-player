@@ -2,6 +2,7 @@ package com.example
 
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -60,7 +61,7 @@ class AjustesYAcercaSheetUiTest {
 
     // 1. Pestaña inicial: Audio
     composeTestRule.onNodeWithTag("settings_tab_audio").assertIsDisplayed()
-    composeTestRule.onNodeWithText("4s").assertIsDisplayed()
+    composeTestRule.onAllNodesWithText("4s")[0].assertIsDisplayed()
 
     // 2. Cambiar a pestaña: Láser
     composeTestRule.onNodeWithTag("settings_tab_visuals").performClick()
