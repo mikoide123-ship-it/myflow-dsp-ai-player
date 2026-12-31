@@ -316,7 +316,7 @@ private fun GuestProfileContent(
     Spacer(modifier = Modifier.height(14.dp))
 
     Text(
-      text = "Tu espacio en ProMusic",
+      text = "Tu espacio en MyFlow",
       fontFamily = FontFamily.SansSerif,
       fontWeight = FontWeight.SemiBold,
       fontSize = 18.sp,
@@ -672,7 +672,7 @@ private fun SignedInProfileContent(
     Spacer(modifier = Modifier.height(14.dp))
 
     Text(
-      text = userProfile.userName.ifBlank { "Usuario de ProMusic" },
+      text = userProfile.userName.ifBlank { "Usuario de MyFlow" },
       fontFamily = FontFamily.SansSerif,
       fontWeight = FontWeight.SemiBold,
       fontSize = 18.sp,

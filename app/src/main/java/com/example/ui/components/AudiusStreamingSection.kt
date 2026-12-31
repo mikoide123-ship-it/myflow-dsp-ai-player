@@ -58,19 +58,25 @@ import com.example.ui.theme.MonolithBlack
 import com.example.ui.theme.MonolithHairline
 import com.example.ui.theme.MonolithHairlineSelected
 import com.example.ui.theme.MonolithSurfaceActive
+import com.example.ui.theme.GoogleBlueAccent
+import com.example.ui.theme.GoogleBlueBorder
+import com.example.ui.theme.GoogleBlueContainer
+import com.example.ui.theme.GoogleCyanAccent
+import com.example.ui.theme.OledCardElevated
+import com.example.ui.theme.OledCardSurface
+import com.example.ui.theme.OledRailSurface
 import com.example.ui.theme.RoseQuartz
 import com.example.ui.theme.SectionOverlineStyle
 import com.example.ui.theme.TitaniumAccent
 import java.util.Locale
 
-private val SourceRailSurface = Color(0xFF090A0D)
-private val SourceRailBorder = Color.White.copy(alpha = 0.06f)
-private val AudiusCardSurface = Color(0xFF13161C)
-private val StreamBadgeSurface = Color(0xFF1B1F28)
+private val SourceRailSurface = OledRailSurface
+private val SourceRailBorder = Color.White.copy(alpha = 0.09f)
+private val AudiusCardSurface = OledCardSurface
+private val StreamBadgeSurface = OledCardElevated
 
 /**
- * Selector segmentado minimalista en la parte superior de Biblioteca ("Local" | "Streaming")
- * alineado con el sistema Obsidian Monolith.
+ * Selector segmentado Google Black OLED en la parte superior de Biblioteca ("Local" | "Streaming").
  */
 @Composable
 fun LibrarySourceSegmentedControl(
@@ -78,7 +84,7 @@ fun LibrarySourceSegmentedControl(
   onSelectMode: (LibrarySourceMode) -> Unit,
   modifier: Modifier = Modifier,
 ) {
-  val railShape = RoundedCornerShape(14.dp)
+  val railShape = RoundedCornerShape(16.dp)
   Row(
     modifier =
       modifier
@@ -86,32 +92,39 @@ fun LibrarySourceSegmentedControl(
         .clip(railShape)
         .background(SourceRailSurface)
         .border(0.75.dp, SourceRailBorder, railShape)
-        .padding(3.dp),
-    horizontalArrangement = Arrangement.spacedBy(3.dp),
+        .padding(4.dp),
+    horizontalArrangement = Arrangement.spacedBy(4.dp),
     verticalAlignment = Alignment.CenterVertically,
   ) {
     LibrarySourceMode.entries.forEach { mode ->
       val selected = selectedMode == mode
       val bgColor by
         animateColorAsState(
-          targetValue = if (selected) IvoryAccent else Color.Transparent,
+          targetValue = if (selected) GoogleBlueContainer else Color.Transparent,
           animationSpec = tween(180),
           label = "source_mode_bg_${mode.name}",
         )
+      val borderColor by
+        animateColorAsState(
+          targetValue = if (selected) GoogleBlueBorder else Color.Transparent,
+          animationSpec = tween(180),
+          label = "source_mode_border_${mode.name}",
+        )
       val fgColor by
         animateColorAsState(
-          targetValue = if (selected) MonolithBlack else InkSecondary,
+          targetValue = if (selected) InkPrimary else InkSecondary,
           animationSpec = tween(180),
           label = "source_mode_fg_${mode.name}",
         )
 
-      val itemShape = RoundedCornerShape(11.dp)
+      val itemShape = RoundedCornerShape(12.dp)
       Row(
         modifier =
           Modifier.weight(1f)
-            .height(36.dp)
+            .height(38.dp)
             .clip(itemShape)
             .background(bgColor)
+            .border(0.75.dp, borderColor, itemShape)
             .obsidianPress(
               targetScale = 0.97f,
               role = Role.Tab,
@@ -133,9 +146,9 @@ fun LibrarySourceSegmentedControl(
           Spacer(modifier = Modifier.width(6.dp))
           Box(
             modifier =
-              Modifier.size(5.dp)
+              Modifier.size(5.5.dp)
                 .clip(CircleShape)
-                .background(if (selected) MonolithBlack.copy(alpha = 0.55f) else RoseQuartz)
+                .background(if (selected) GoogleBlueAccent else GoogleCyanAccent)
           )
         }
       }

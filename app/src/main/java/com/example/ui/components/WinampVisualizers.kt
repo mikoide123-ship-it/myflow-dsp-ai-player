@@ -122,7 +122,7 @@ fun TrackArtwork(
 ) {
   val coverStyle = resolveMonolithCoverStyle(track)
   val shape = RoundedCornerShape(cornerRadius)
-  val description = "Carátula de ${track?.title ?: "ProMusic"}"
+  val description = "Carátula de ${track?.title ?: "MyFlow"}"
 
   Box(
     modifier =

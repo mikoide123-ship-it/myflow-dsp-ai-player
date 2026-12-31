@@ -17,6 +17,7 @@ import com.example.model.DspSettings
 import com.example.model.EqPreset
 import com.example.model.GeminiKeySource
 import com.example.model.GeminiKeyStatus
+import com.example.model.LaserMode
 import com.example.model.UserProfile
 import com.example.model.VisualizerMode
 import com.example.model.WinampSkin
@@ -52,6 +53,12 @@ class SettingsDataStore(private val context: Context) {
     val OFFLINE_MODE = booleanPreferencesKey("offline_mode_enabled")
     val WINAMP_SKIN = stringPreferencesKey("selected_winamp_skin")
     val VISUALIZER_MODE = stringPreferencesKey("visualizer_mode")
+    val LASER_ENABLED = booleanPreferencesKey("laser_enabled")
+    val LASER_MODE = stringPreferencesKey("laser_mode")
+    val LASER_INTENSITY = floatPreferencesKey("laser_intensity")
+    val LASER_BASS_STROBE = booleanPreferencesKey("laser_bass_strobe")
+    val LASER_STROBE_INTENSITY = floatPreferencesKey("laser_strobe_intensity")
+    val LASER_REACTIVITY_SENSITIVITY = floatPreferencesKey("laser_reactivity_sensitivity")
     val USER_IS_SIGNED_IN = booleanPreferencesKey("user_is_signed_in")
     val USER_NAME = stringPreferencesKey("user_name")
     val USER_EMAIL = stringPreferencesKey("user_email")
@@ -78,6 +85,11 @@ class SettingsDataStore(private val context: Context) {
           VisualizerMode.entries.firstOrNull { it.name == name }
         } ?: VisualizerMode.SPECTRUM_BARS
 
+      val laserMode =
+        prefs[Keys.LASER_MODE]?.let { name ->
+          LaserMode.entries.firstOrNull { it.name == name }
+        } ?: LaserMode.AUTO
+
       val rawPresetId = prefs[Keys.ACTIVE_PRESET_ID] ?: DspPresets.ID_FLAT
       val resolvedPresetId = DspPresets.findById(rawPresetId)?.id ?: rawPresetId
 
@@ -97,6 +109,13 @@ class SettingsDataStore(private val context: Context) {
         offlineModeEnabled = prefs[Keys.OFFLINE_MODE] ?: false,
         selectedSkin = skin,
         visualizerMode = visMode,
+        laserEnabled = prefs[Keys.LASER_ENABLED] ?: true,
+        laserMode = laserMode,
+        laserIntensity = (prefs[Keys.LASER_INTENSITY] ?: 0.72f).coerceIn(0.25f, 1.0f),
+        laserBassStrobeEnabled = prefs[Keys.LASER_BASS_STROBE] ?: true,
+        laserStrobeIntensity = (prefs[Keys.LASER_STROBE_INTENSITY] ?: 0.75f).coerceIn(0f, 1.0f),
+        laserReactivitySensitivity =
+          (prefs[Keys.LASER_REACTIVITY_SENSITIVITY] ?: 0.68f).coerceIn(0.2f, 1.0f),
       )
     }
 
@@ -281,6 +300,33 @@ class SettingsDataStore(private val context: Context) {
 
   suspend fun setVisualizerMode(mode: VisualizerMode) {
     context.dspDataStore.edit { it[Keys.VISUALIZER_MODE] = mode.name }
+  }
+
+  suspend fun setLaserEnabled(enabled: Boolean) {
+    context.dspDataStore.edit { it[Keys.LASER_ENABLED] = enabled }
+  }
+
+  suspend fun setLaserMode(mode: LaserMode) {
+    context.dspDataStore.edit { it[Keys.LASER_MODE] = mode.name }
+  }
+
+  suspend fun setLaserIntensity(intensity: Float) {
+    val clean = if (intensity.isFinite()) intensity.coerceIn(0.25f, 1.0f) else 0.72f
+    context.dspDataStore.edit { it[Keys.LASER_INTENSITY] = clean }
+  }
+
+  suspend fun setLaserBassStrobeEnabled(enabled: Boolean) {
+    context.dspDataStore.edit { it[Keys.LASER_BASS_STROBE] = enabled }
+  }
+
+  suspend fun setLaserStrobeIntensity(intensity: Float) {
+    val clean = if (intensity.isFinite()) intensity.coerceIn(0f, 1.0f) else 0.75f
+    context.dspDataStore.edit { it[Keys.LASER_STROBE_INTENSITY] = clean }
+  }
+
+  suspend fun setLaserReactivitySensitivity(sensitivity: Float) {
+    val clean = if (sensitivity.isFinite()) sensitivity.coerceIn(0.2f, 1.0f) else 0.68f
+    context.dspDataStore.edit { it[Keys.LASER_REACTIVITY_SENSITIVITY] = clean }
   }
 
   val localLyrics: Flow<Map<String, String>> =

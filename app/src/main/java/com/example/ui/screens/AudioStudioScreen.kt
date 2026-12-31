@@ -74,6 +74,10 @@ import com.example.ui.components.SaveEqPresetDialog
 import com.example.ui.theme.DarkObsidianBlack
 import com.example.ui.theme.DarkObsidianCanvas
 import com.example.ui.theme.DarkObsidianSurface
+import com.example.ui.theme.GoogleBlueAccent
+import com.example.ui.theme.GoogleBlueBorder
+import com.example.ui.theme.GoogleBlueContainer
+import com.example.ui.theme.GoogleCyanAccent
 import com.example.ui.theme.InkPrimary
 import com.example.ui.theme.InkSecondary
 import com.example.ui.theme.InkTertiary
@@ -83,6 +87,7 @@ import com.example.ui.theme.MonolithDivider
 import com.example.ui.theme.MonolithHairline
 import com.example.ui.theme.MonolithHairlineSelected
 import com.example.ui.theme.MonolithSurfaceActive
+import com.example.ui.theme.OledRailSurface
 import com.example.ui.theme.RoseQuartz
 import com.example.ui.theme.SectionOverlineStyle
 import com.example.ui.theme.TitaniumAccent
@@ -173,8 +178,8 @@ fun AudioStudioScreen(
           val sessionDotColor =
             when {
               !dsp.dspEnabled -> InkTertiary
-              activeSessionId > 0 -> RoseQuartz
-              dspTelemetry.peakEnergy > 0.04f -> IvoryAccent
+              activeSessionId > 0 -> GoogleBlueAccent
+              dspTelemetry.peakEnergy > 0.04f -> GoogleCyanAccent
               else -> TitaniumAccent
             }
 
@@ -182,7 +187,7 @@ fun AudioStudioScreen(
             modifier =
               Modifier.clip(RoundedCornerShape(50))
                 .background(DarkObsidianSurface)
-                .border(0.75.dp, MonolithHairline, RoundedCornerShape(50))
+                .border(0.75.dp, if (dsp.dspEnabled && activeSessionId > 0) GoogleBlueBorder else MonolithHairline, RoundedCornerShape(50))
                 .padding(horizontal = 11.dp, vertical = 6.dp)
                 .testTag("dsp_session_badge"),
             verticalAlignment = Alignment.CenterVertically,
@@ -226,7 +231,7 @@ fun AudioStudioScreen(
               icon = Icons.Outlined.PowerSettingsNew,
               checked = dsp.dspEnabled,
               enabled = true,
-              accentActive = RoseQuartz,
+              accentActive = GoogleBlueAccent,
               onCheckedChange = onSetDspEnabled,
               switchTestTag = "dsp_master_switch",
               modifier = Modifier.weight(1f),
@@ -237,7 +242,7 @@ fun AudioStudioScreen(
               icon = Icons.Outlined.Equalizer,
               checked = dsp.eqEnabled,
               enabled = dsp.dspEnabled,
-              accentActive = IvoryAccent,
+              accentActive = GoogleCyanAccent,
               onCheckedChange = onSetEqEnabled,
               switchTestTag = "dsp_eq_switch",
               modifier = Modifier.weight(1f),
@@ -256,7 +261,7 @@ fun AudioStudioScreen(
               icon = Icons.Outlined.Speaker,
               checked = dsp.bassBoostEnabled,
               enabled = dsp.dspEnabled,
-              accentActive = TitaniumAccent,
+              accentActive = GoogleBlueAccent,
               onCheckedChange = onSetBassBoostEnabled,
               switchTestTag = "dsp_bass_boost_switch",
               modifier = Modifier.weight(1f),
@@ -269,7 +274,7 @@ fun AudioStudioScreen(
               icon = Icons.Outlined.SurroundSound,
               checked = dsp.spatialSurroundEnabled,
               enabled = dsp.dspEnabled,
-              accentActive = TitaniumAccent,
+              accentActive = GoogleCyanAccent,
               onCheckedChange = onSetSpatialEnabled,
               switchTestTag = "dsp_virtualizer_quick_switch",
               modifier = Modifier.weight(1f),
@@ -326,13 +331,13 @@ fun AudioStudioScreen(
               val isSelected = dsp.activePresetId == preset.id
               val bgColor by
                 animateColorAsState(
-                  targetValue = if (isSelected) IvoryAccent else DarkObsidianSurface,
+                  targetValue = if (isSelected) GoogleBlueContainer else DarkObsidianSurface,
                   animationSpec = tween(200),
                   label = "preset_bg_${preset.id}",
                 )
               val fgColor by
                 animateColorAsState(
-                  targetValue = if (isSelected) MonolithBlack else InkSecondary,
+                  targetValue = if (isSelected) GoogleBlueAccent else InkSecondary,
                   animationSpec = tween(200),
                   label = "preset_fg_${preset.id}",
                 )
@@ -340,7 +345,7 @@ fun AudioStudioScreen(
                 animateColorAsState(
                   targetValue =
                     when {
-                      isSelected -> IvoryAccent
+                      isSelected -> GoogleBlueBorder
                       preset.isThx360Profile -> MonolithHairlineSelected
                       else -> MonolithHairline
                     },
@@ -364,7 +369,7 @@ fun AudioStudioScreen(
                     text = "360°",
                     fontSize = 9.sp,
                     fontWeight = FontWeight.Bold,
-                    color = if (isSelected) MonolithBlack else RoseQuartz,
+                    color = if (isSelected) GoogleCyanAccent else RoseQuartz,
                     maxLines = 1,
                   )
                 }
@@ -915,7 +920,7 @@ private fun DspQuickSwitchCard(
   val isActive = enabled && checked
   val borderColor by
     animateColorAsState(
-      targetValue = if (isActive) MonolithHairlineSelected else MonolithHairline,
+      targetValue = if (isActive) GoogleBlueBorder else MonolithHairline,
       animationSpec = tween(180),
       label = "quick_switch_border_$switchTestTag",
     )
@@ -1041,14 +1046,14 @@ private fun AudioOutputDeviceChip(
 private fun monolithSwitchColors() =
   SwitchDefaults.colors(
     checkedThumbColor = MonolithBlack,
-    checkedTrackColor = IvoryAccent,
+    checkedTrackColor = GoogleBlueAccent,
     uncheckedThumbColor = InkSecondary,
-    uncheckedTrackColor = DarkObsidianCanvas,
-    uncheckedBorderColor = MonolithHairline,
+    uncheckedTrackColor = OledRailSurface,
+    uncheckedBorderColor = MonolithHairlineSelected,
     disabledCheckedThumbColor = MonolithBlack,
     disabledCheckedTrackColor = MonolithSurfaceActive,
     disabledUncheckedThumbColor = InkTertiary,
-    disabledUncheckedTrackColor = DarkObsidianCanvas,
+    disabledUncheckedTrackColor = OledRailSurface,
   )
 
 @Composable

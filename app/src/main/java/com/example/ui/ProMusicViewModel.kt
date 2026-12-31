@@ -25,6 +25,7 @@ import com.example.model.AudioOutputDeviceInfo
 import com.example.model.DspSettings
 import com.example.model.EqPreset
 import com.example.model.GeminiKeyStatus
+import com.example.model.LaserMode
 import com.example.model.LibrarySourceMode
 import com.example.model.LibraryTab
 import com.example.model.PlaybackUiState
@@ -820,6 +821,30 @@ class ProMusicViewModel(application: Application) : AndroidViewModel(application
 
   fun setVisualizerMode(mode: VisualizerMode) {
     viewModelScope.launch { settingsStore.setVisualizerMode(mode) }
+  }
+
+  fun setLaserEnabled(enabled: Boolean) {
+    viewModelScope.launch { settingsStore.setLaserEnabled(enabled) }
+  }
+
+  fun setLaserMode(mode: LaserMode) {
+    viewModelScope.launch { settingsStore.setLaserMode(mode) }
+  }
+
+  fun setLaserIntensity(intensity: Float) {
+    viewModelScope.launch { settingsStore.setLaserIntensity(intensity) }
+  }
+
+  fun setLaserBassStrobeEnabled(enabled: Boolean) {
+    viewModelScope.launch { settingsStore.setLaserBassStrobeEnabled(enabled) }
+  }
+
+  fun setLaserStrobeIntensity(intensity: Float) {
+    viewModelScope.launch { settingsStore.setLaserStrobeIntensity(intensity) }
+  }
+
+  fun setLaserReactivitySensitivity(sensitivity: Float) {
+    viewModelScope.launch { settingsStore.setLaserReactivitySensitivity(sensitivity) }
   }
 
   // Viernes Smart DJ

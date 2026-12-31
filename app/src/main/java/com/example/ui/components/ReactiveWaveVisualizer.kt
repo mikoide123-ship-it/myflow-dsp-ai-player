@@ -41,6 +41,9 @@ class AudioReactiveSignal(
   val presenceState: State<Float>,
   val stereoSpreadState: State<Float>,
   val phaseSecState: State<Float>,
+  val bassEnergyState: State<Float> = energyState,
+  val midEnergyState: State<Float> = energyState,
+  val trebleEnergyState: State<Float> = energyState,
 )
 
 @Composable
@@ -51,11 +54,17 @@ fun rememberAudioReactiveSignal(
   peakEnergy: Float,
   bpm: Int,
   liveAmplitude: Float? = null,
+  bassEnergy: Float = 0f,
+  midEnergy: Float = 0f,
+  trebleEnergy: Float = 0f,
 ): AudioReactiveSignal {
   val energy = remember { mutableFloatStateOf(0f) }
   val presence = remember { mutableFloatStateOf(0f) }
   val stereoSpread = remember { mutableFloatStateOf(0f) }
   val phaseSec = remember { mutableFloatStateOf(0f) }
+  val bass = remember { mutableFloatStateOf(0f) }
+  val mid = remember { mutableFloatStateOf(0f) }
+  val treble = remember { mutableFloatStateOf(0f) }
 
   val playingRef = rememberUpdatedState(isPlaying)
   val rmsLRef = rememberUpdatedState(rmsLeft)
@@ -63,13 +72,26 @@ fun rememberAudioReactiveSignal(
   val peakRef = rememberUpdatedState(peakEnergy)
   val bpmRef = rememberUpdatedState(bpm)
   val liveAmpRef = rememberUpdatedState(liveAmplitude)
+  val bassRef = rememberUpdatedState(bassEnergy)
+  val midRef = rememberUpdatedState(midEnergy)
+  val trebleRef = rememberUpdatedState(trebleEnergy)
 
   LaunchedEffect(isPlaying) {
     // Si está en pausa y ya se asentó en reposo, no consume ciclos de frame
-    if (!isPlaying && energy.floatValue <= 0.001f && presence.floatValue <= 0.001f) {
+    if (
+      !isPlaying &&
+        energy.floatValue <= 0.001f &&
+        presence.floatValue <= 0.001f &&
+        bass.floatValue <= 0.001f &&
+        mid.floatValue <= 0.001f &&
+        treble.floatValue <= 0.001f
+    ) {
       energy.floatValue = 0f
       presence.floatValue = 0f
       stereoSpread.floatValue = 0f
+      bass.floatValue = 0f
+      mid.floatValue = 0f
+      treble.floatValue = 0f
       return@LaunchedEffect
     }
 
@@ -78,6 +100,14 @@ fun rememberAudioReactiveSignal(
     val releaseTau = 0.220f // ~220 ms caída orgánica
     val pauseTau = 0.060f // < 300 ms para retornar a reposo completo al pausar
     val playRiseTau = 0.085f
+
+    val bassAttackTau = 0.045f
+    val bassReleaseTau = 0.190f
+    val midAttackTau = 0.055f
+    val midReleaseTau = 0.210f
+    val trebleAttackTau = 0.032f
+    val trebleReleaseTau = 0.130f
+    val treblePauseTau = 0.055f
 
     while (true) {
       var settled = false
@@ -100,6 +130,9 @@ fun rememberAudioReactiveSignal(
         presence.floatValue =
           if (!active && nextPresence < 0.002f) 0f else nextPresence.coerceIn(0f, 1f)
 
+        val t = phaseSec.floatValue
+        val beatHz = bpmRef.value.coerceIn(65, 175) / 60f
+
         // Energía objetivo desde telemetría DSP en vivo + respiración orgánica si el pasaje es muy suave
         val targetEnergy =
           if (active) {
@@ -107,8 +140,6 @@ fun rememberAudioReactiveSignal(
             val r = rmsRRef.value.coerceIn(0f, 1f)
             val pk = peakRef.value.coerceIn(0f, 1f)
             val avgRms = (l + r) * 0.5f
-            val beatHz = bpmRef.value.coerceIn(65, 175) / 60f
-            val t = phaseSec.floatValue
             val beatSin = sin(t * beatHz * PI.toFloat())
             val organicFloor = 0.16f + 0.14f * (beatSin * beatSin) + 0.06f * sin(t * 1.8f + 0.7f)
 
@@ -134,6 +165,69 @@ fun rememberAudioReactiveSignal(
         val nextE = currentE + (targetEnergy - currentE) * eCoeff
         energy.floatValue = if (!active && nextE < 0.002f) 0f else nextE.coerceIn(0f, 1f)
 
+        // Energías de 3 bandas (Bajos / Medios / Agudos) con fallback rítmico desfasado
+        val targetBass: Float
+        val targetMid: Float
+        val targetTreble: Float
+        if (active) {
+          val rawB = bassRef.value.coerceIn(0f, 1f)
+          val rawM = midRef.value.coerceIn(0f, 1f)
+          val rawT = trebleRef.value.coerceIn(0f, 1f)
+          val hasMeasuredBands = rawB > 0.003f || rawM > 0.003f || rawT > 0.003f
+
+          val beatWave = sin(t * beatHz * PI.toFloat())
+          val midWave = sin(t * beatHz * 2f * PI.toFloat() + 0.9f)
+          val trebleWave = sin(t * beatHz * 3f * PI.toFloat() + 1.7f) * cos(t * beatHz * 1.5f * PI.toFloat())
+
+          val bassFloor = (0.14f + 0.22f * (beatWave * beatWave) * targetEnergy).coerceIn(0f, 1f)
+          val midFloor = (0.12f + 0.20f * (midWave * midWave) * targetEnergy).coerceIn(0f, 1f)
+          val trebleFloor = (0.10f + 0.24f * (trebleWave * trebleWave) * targetEnergy).coerceIn(0f, 1f)
+
+          if (hasMeasuredBands) {
+            targetBass = maxOf(rawB, bassFloor * 0.45f).coerceIn(0f, 1f)
+            targetMid = maxOf(rawM, midFloor * 0.45f).coerceIn(0f, 1f)
+            targetTreble = maxOf(rawT, trebleFloor * 0.45f).coerceIn(0f, 1f)
+          } else {
+            targetBass = (bassFloor * 0.85f + targetEnergy * 0.35f).coerceIn(0f, 1f)
+            targetMid = (midFloor * 0.90f + targetEnergy * 0.30f).coerceIn(0f, 1f)
+            targetTreble = (trebleFloor * 0.95f + targetEnergy * 0.22f).coerceIn(0f, 1f)
+          }
+        } else {
+          targetBass = 0f
+          targetMid = 0f
+          targetTreble = 0f
+        }
+
+        val currentB = bass.floatValue
+        val bTau =
+          when {
+            !active -> pauseTau
+            targetBass > currentB -> bassAttackTau
+            else -> bassReleaseTau
+          }
+        val nextB = currentB + (targetBass - currentB) * (1f - exp(-dt / bTau))
+        bass.floatValue = if (!active && nextB < 0.002f) 0f else nextB.coerceIn(0f, 1f)
+
+        val currentM = mid.floatValue
+        val mTau =
+          when {
+            !active -> pauseTau
+            targetMid > currentM -> midAttackTau
+            else -> midReleaseTau
+          }
+        val nextM = currentM + (targetMid - currentM) * (1f - exp(-dt / mTau))
+        mid.floatValue = if (!active && nextM < 0.002f) 0f else nextM.coerceIn(0f, 1f)
+
+        val currentT = treble.floatValue
+        val tTau =
+          when {
+            !active -> treblePauseTau
+            targetTreble > currentT -> trebleAttackTau
+            else -> trebleReleaseTau
+          }
+        val nextT = currentT + (targetTreble - currentT) * (1f - exp(-dt / tTau))
+        treble.floatValue = if (!active && nextT < 0.002f) 0f else nextT.coerceIn(0f, 1f)
+
         // Amplitud estéreo (L - R) suavizada
         val targetSpread =
           if (active) (abs(rmsLRef.value - rmsRRef.value) * 2.1f).coerceIn(0f, 0.35f) else 0f
@@ -141,7 +235,14 @@ fun rememberAudioReactiveSignal(
         val nextSpread = stereoSpread.floatValue + (targetSpread - stereoSpread.floatValue) * sCoeff
         stereoSpread.floatValue = if (!active && nextSpread < 0.002f) 0f else nextSpread
 
-        if (!active && energy.floatValue == 0f && presence.floatValue == 0f) {
+        if (
+          !active &&
+            energy.floatValue == 0f &&
+            presence.floatValue == 0f &&
+            bass.floatValue == 0f &&
+            mid.floatValue == 0f &&
+            treble.floatValue == 0f
+        ) {
           settled = true
         }
       }
@@ -155,6 +256,9 @@ fun rememberAudioReactiveSignal(
       presenceState = presence,
       stereoSpreadState = stereoSpread,
       phaseSecState = phaseSec,
+      bassEnergyState = bass,
+      midEnergyState = mid,
+      trebleEnergyState = treble,
     )
   }
 }

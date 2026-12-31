@@ -1,125 +1,115 @@
-# MyFlow — Reproductor Hi-Fi & Agente Acústico con Gemini 4
+# MyFlow — Native Android Hi-Fi Player & 3D Audio-Reactive Visualizer
 
-![Kotlin](https://img.shields.io/badge/Kotlin-2.0%2B-7F52FF?style=flat-square&logo=kotlin&logoColor=white)
-![Jetpack Compose](https://img.shields.io/badge/Jetpack%20Compose-Material%203-4285F4?style=flat-square&logo=jetpackcompose&logoColor=white)
-![Media3](https://img.shields.io/badge/AndroidX-Media3%20%2F%20ExoPlayer-3DDC84?style=flat-square&logo=android&logoColor=white)
-![Gemini](https://img.shields.io/badge/AI-Gemini%204%20Hydrogen-ECA8BA?style=flat-square&logo=googlegemini&logoColor=black)
-![Audius](https://img.shields.io/badge/Streaming-Audius%20API%20320kbps-CC0FE0?style=flat-square)
-![API](https://img.shields.io/badge/Android-API%2026%2B-0D0E12?style=flat-square)
+![Kotlin](https://img.shields.io/badge/Kotlin-2.4.21-7F52FF?style=flat-square&logo=kotlin&logoColor=white)
+![Jetpack Compose](https://img.shields.io/badge/Jetpack%20Compose-Material%203%20OLED-4285F4?style=flat-square&logo=jetpackcompose&logoColor=white)
+![Media3](https://img.shields.io/badge/AndroidX-Media3%201.5.1-3DDC84?style=flat-square&logo=android&logoColor=white)
+![AGP](https://img.shields.io/badge/AGP-9.1.1-0B0B0E?style=flat-square)
+![API](https://img.shields.io/badge/Android-Min%2024%20%7C%20Target%2036-0D0E12?style=flat-square)
+![CI](https://img.shields.io/badge/CI-GitHub%20Actions-2088FF?style=flat-square&logo=githubactions&logoColor=white)
 
-**MyFlow** es un reproductor de audio nativo para Android que combina **ingeniería DSP en tiempo real sin asignaciones de memoria (Zero-GC)**, reproducción híbrida (**biblioteca local + streaming abierto vía Audius**) y control agéntico mediante **Viernes AI**, impulsado por **`gemini-4-hydrogen`** con *Function Calling*.
+> **ES:** **MyFlow** es un reproductor de música **nativo para Android** (Kotlin + Jetpack Compose + Material 3 sobre negro puro OLED `#000000`) con motor **DSP Zero-GC** (telemetría de 10 bandas y crossover de 3 bandas), visualizador 3D **`LaserMeshVisualizer` ("Antigravity")**, reproducción híbrida (**Media3 / ExoPlayer** local + **Audius REST API v1**) y asistente acústico **Viernes AI** (`gemini-4-hydrogen`).
+>
+> **EN:** **MyFlow** is a **native Android** music player (Kotlin + Jetpack Compose + pure OLED `#000000` Material 3) featuring a **Zero-GC DSP engine** (10-band telemetry & 3-band crossover), the **`LaserMeshVisualizer` ("Antigravity")** 3D sculpture, hybrid **Media3 / ExoPlayer** playback (local + **Audius REST API v1**), and the **Viernes AI** acoustic assistant (`gemini-4-hydrogen`).
 
-Diseñado bajo el lenguaje visual **Obsidian Monolith** (`#000000`, `#0D0E12`, `#13161C` y micro-acentos en rosa cuarzo `#ECA8BA`), el sistema prioriza el rendimiento acústico de baja latencia y una interfaz libre de ruido visual.
-
----
-
-## Características Principales
-
-### 1. Motor DSP en Tiempo Real (Zero-GC)
-Pipeline personalizado sobre **Media3 / ExoPlayer** (`ImmersiveDspAudioProcessor`) diseñado para operar en el hilo de audio sin provocar pausas del *Garbage Collector*:
-* **Ecualizador Paramétrico de 10 Bandas:** Control independiente de **-12.0 dB a +12.0 dB** (31 Hz, 62 Hz, 125 Hz, 250 Hz, 500 Hz, 1 kHz, 2 kHz, 4 kHz, 8 kHz y 16 kHz).
-* **Espacialización THX 360° y Sub-Bass / Epicenter:** Expansión de escena sonora y refuerzo armónico de subgraves procesados en tiempo real.
-* **Limitador Soft-Knee + Auto Pre-Amp:** Compresión suave a partir de `-1.0 dBFS` con techo de protección en `-0.3 dBFS` y compensación dinámica de *headroom* para eliminar distorsión (*clipping*) incluso con ganancias altas en graves.
-
-### 2. Reproducción Híbrida Dual (Local + Streaming)
-* **Biblioteca Local:** Indexación nativa vía `MediaStore` / `Room` compatible con FLAC, WAV, MP3 y AAC.
-* **Streaming Abierto con Audius API:** Búsqueda en vivo y tendencias hasta **320 kbps** sin muros de pago ni DRM, enrutando el flujo HTTP directamente a través de ExoPlayer y el motor DSP de 10 bandas.
-
-### 3. Viernes AI (`gemini-4-hydrogen` + Function Calling)
-Asistente acústico y DJ conversacional accesible desde una píldora flotante compacta con entrada de texto y dictado por voz. Configurado con `thinkingLevel = LOW` para respuestas de baja latencia, ejecuta acciones reales sobre el estado de la app:
-* `set_equalizer_10_bands`: Traduce solicitudes en lenguaje natural (*"dale pegada tipo Epicenter sin opacar voces"*) a curvas exactas de 10 bandas, Pre-Amp, THX 360° y Sub-Bass.
-* `search_and_play_audius`: Interpreta estados de ánimo o géneros, consulta la API de Audius y reproduce al instante con el DSP activo.
-* `build_hybrid_session`: Combina pistas locales con resultados en streaming dentro de una misma cola dinámica.
-
-### 4. Inteligencia de Hardware (`AudioDeviceCallback`)
-* Detecta automáticamente la salida de audio activa (**Altavoz**, **Auriculares cableados / Aux**, **Bluetooth** o **DAC USB-C**).
-* Carga y persiste el perfil acústico específico de cada dispositivo conectado.
-* Envía telemetría contextual en vivo a **Viernes AI** (salida activa, fuente de audio, curva actual y estado del limitador) para calibraciones adaptadas al hardware en uso.
+> **Package / Signing Note:** `app/build.gradle.kts` currently declares `applicationId = "com.aistudio.promusic.kxmpzq"` (`versionName = "1.0"`, `versionCode = 1`). Before public production rollout as `com.albertrt.rtmusic`, update `applicationId`, `benchmark/src/main/AndroidManifest.xml`, and `TARGET_PACKAGE` in `MyFlowMacrobenchmark.kt` together.
 
 ---
 
-## Arquitectura del Sistema
+## Core Capabilities / Características Principales
+
+- **Obsidian Monolith & Gemini 4 OLED UI:** Pure `#000000` canvas, `#0B0B0E` cards, `#141419` tracks, `0.75.dp` hairlines, Gemini 4 periwinkle/iris accents (`#90B8FF` / `#9B72CB` / `#D96570`), animated `WelcomeScreen` (60–120 FPS), editorial home carousels (*Álbumes para ti*, *Mis mixes*, *Likes recientes*, *Música por género*), 5-icon bottom bar (`Inicio · Buscar · Player · Sonido · Viernes`), and a Google Play Original developer spec card.
+- **Zero-GC 3D Visualizer (`LaserMeshVisualizer` — "Antigravity"):** Pre-allocated `FloatArray` buffers (zero per-frame heap allocations in `Canvas`).
+  - **Outer Wave (Bass, 27–120 Hz):** Deep indigo rest → electric cyan (`#00F0FF`) & white optical strobe + Z-depth pulse.
+  - **Mid Wave (Mids, 250 Hz–2 kHz):** Soft violet (`#8C50C8`) ↔ coral pastel (`#FF78A0`) driven by acoustic energy.
+  - **Inner Core (Highs, 4–16 kHz):** Glacial white-blue (`#B4DCFF`) micro-filaments + circular bokeh shimmer with `f/2.8` DoF and obsidian floor reflection (`0.35` intensity).
+- **Real-Time DSP Engine (`ImmersiveDspAudioProcessor`):** 10-band parametric EQ (`31 Hz – 16 kHz`, `±12 dB`), Auto Pre-Amp (`-12 dB` to `+6 dB`), THX 360° spatializer, Epicenter sub-bass boost, soft-knee limiter, and 3-band biquad analysis (`meterBassLpf`, `meterMidBpf`, `meterTrebleHpf`).
+- **Hybrid Playback (Media3 1.5.1):** Local `MediaStore` library (FLAC, WAV, MP3, AAC) + Audius API v1 streaming (`Retrofit 2.12.0`, `Moshi 1.15.2`, `OkHttp 4.10.0`).
+- **Viernes AI & Security Status:**
+  - *Current (`v1.0.0-internal`):* `GeminiAudioAgentService` connects to Google Generative Language API `v1beta` (`gemini-4-hydrogen` with Function Calling) via `OkHttpClient`, using a BYOK key stored locally in DataStore or `BuildConfig`.
+  - *Production Hardening (Prepared):* **Firebase AI Logic (`firebase-ai`) + App Check** dependencies are staged in `gradle/libs.versions.toml` / commented in `app/build.gradle.kts`, with R8 keep rules already configured in `app/proguard-rules.pro` for safe migration prior to public launch.
+
+---
+
+## MAD Architecture / Arquitectura MAD
 
 ```mermaid
 flowchart TD
-    A[Biblioteca Local\nMediaStore / Room] --> C[Media3 / ExoPlayer]
-    B[Audius REST API\nStream 320 kbps] --> C
-    C --> D[ImmersiveDspAudioProcessor\nZero-GC Pipeline]
-    D --> D1[Auto Pre-Amp]
-    D1 --> D2[EQ Paramétrico 10 Bandas]
-    D2 --> D3[THX 360° + Epicenter Sub-Bass]
-    D3 --> D4[Soft-Knee Peak Limiter -0.3 dBFS]
-    D4 --> E[AudioTrack / Hardware Output]
+    UI["Jetpack Compose UI (Material 3 OLED)\nWelcomeScreen · LibraryScreen · NowPlayingScreen\nAudioStudioScreen · ViernesScreen · AjustesYAcercaSheet"]
+    VM["ProMusicViewModel\nStateFlow<ProMusicUiState> (UDF)"]
+    REPO["MusicRepository & AudiusRepository\nRetrofit 2.12 + Moshi + OkHttp"]
+    ROOM["Room Database\nPlaylists · Favorites · Tags · Custom EQ"]
+    DS["Preferences DataStore\nDSP Settings · Laser Prefs · Device Profiles · BYOK Key"]
+    DSP["DspController & ImmersiveDspAudioProcessor\nZero-GC 10-Band EQ + 3-Band Telemetry"]
+    M3["Media3 / ExoPlayer\nProMusicPlaybackService (MediaSessionService)"]
+    AI["Viernes AI (GeminiAudioAgentService)\nFunction Calling -> EQ / Streaming / Hybrid Queue"]
+    GFX["LaserMeshVisualizer\n3D Antigravity Sculpture (Zero-GC Canvas)"]
 
-    F[AudioOutputProfileManager\nAudioDeviceCallback] -->|Perfil por Dispositivo| D
-    F -->|Telemetría de Hardware| G[Viernes AI\ngemini-4-hydrogen]
-    G -->|Function Calling: EQ / Streaming / Cola| C
-    G -->|Function Calling: 10 Bandas / DSP| D
+    UI <-->|"Events / StateFlow"| VM
+    VM --> REPO
+    VM --> ROOM
+    VM --> DS
+    VM --> AI
+    VM <--> DSP
+    DSP --> M3
+    DSP -.->|"Bass/Mid/High Telemetry"| GFX
+    REPO --> M3
+    AI -->|"Tool Calls"| VM
 ```
 
 ---
 
-## Especificaciones Técnicas del Pipeline DSP
+## Build, Testing & CI / Compilación, Pruebas y CI
 
-| Módulo | Rango / Parámetro | Implementación |
-| :--- | :--- | :--- |
-| **Ecualizador 10 Bandas** | `31 Hz – 16 kHz` (`±12.0 dB`) | Filtros Biquad en punto flotante preasignados |
-| **Pre-Amp** | `-12.0 dB` a `+6.0 dB` + Modo Auto | Compensación dinámica de *headroom* |
-| **Limitador Soft-Knee** | Umbral `-1.0 dBFS` / Techo `-0.3 dBFS` | Ataque `~1.5 ms`, liberación `~60 ms` (Zero-GC) |
-| **Telemetría UI** | Muestreo cada `85 ms` (`@Volatile`) | Activa únicamente cuando `isPlaying == true` |
-
----
-
-## Stack Tecnológico
-
-* **Lenguaje & UI:** Kotlin, Jetpack Compose, Material 3 (Diseño *Obsidian Monolith*).
-* **Audio & Multimedia:** AndroidX Media3 (ExoPlayer, `MediaSessionService`), `AudioProcessor` personalizado, `AudioManager.AudioDeviceCallback`.
-* **Inteligencia Artificial:** Google Generative Language API (`gemini-4-hydrogen`, *Function Calling* estructurado).
-* **Red & Persistencia:** Retrofit / Ktor (Audius REST API v1), Jetpack DataStore, Room.
-
----
-
-## Configuración e Instalación
-
-### 1. Clonar el repositorio
+### Local Debug Build
 ```bash
-git clone [https://github.com/TU_USUARIO/myflow-android.git](https://github.com/TU_USUARIO/myflow-android.git)
-cd myflow-android
+./gradlew :app:assembleDebug --no-daemon
 ```
 
-### 2. Configurar la API Key de Gemini (Seguridad BYOK)
-MyFlow admite dos métodos para proveer la clave de **Viernes AI** sin exponer credenciales en el control de versiones:
+### Unit & Compose UI Tests (Robolectric + `createComposeRule`)
+```bash
+./gradlew :app:testDebugUnitTest --no-daemon
+```
+Key test suites in `app/src/test/java/com/example/`:
+- `MyFlowStateAndLaserUnitTest.kt` — EQ band clamping (`-1200..1200` mb), invalid index guard, presets, `preAmpDb` sanitization, laser preference clamping, and `LaserAudioReactiveEngine` strobe/settle behavior.
+- `AjustesYAcercaSheetUiTest.kt` — Compose UI navigation across `Audio`, `Láser`, and `Acerca` tabs.
+- `DspEngineAndPresetsTest.kt`, `DspControlScreenUiTest.kt`, `LocalPlaybackCoreTest.kt`, `ObsidianPlayerUiTest.kt`, `AudiusDirectStreamingTest.kt`, `AudiusStreamingUiTest.kt`.
 
-1. **En compilación local (`local.properties`):**
-   Agrega tu clave en el archivo `local.properties` en la raíz del proyecto (ignorado por `.gitignore`):
+### GitHub Actions CI
+- Workflow: [`.github/workflows/android-ci.yml`](.github/workflows/android-ci.yml)
+- Runs `./gradlew :app:testDebugUnitTest --no-daemon` on every `push` and `pull_request` to `main` (JDK 17 Temurin + Gradle cache).
+
+### Release `.aab` (R8 + Resource Shrinking) & Perfetto / Macrobenchmark
+- **Release config:** `isMinifyEnabled = true`, `isShrinkResources = true`, production keep rules in `app/proguard-rules.pro`.
+- **Signed App Bundle (Google Play Internal Testing):**
+  ```bash
+  export KEYSTORE_PATH="$PWD/my-upload-key.jks"
+  export STORE_PASSWORD="YOUR_STORE_PASSWORD"
+  export KEY_PASSWORD="YOUR_KEY_PASSWORD"
+  ./gradlew :app:bundleRelease --no-daemon
+  ```
+  - Output: `app/build/outputs/bundle/release/app-release.aab`
+  - R8 mapping: `app/build/outputs/mapping/release/mapping.txt`
+- **Macrobenchmark (physical device):**
+  ```bash
+  ./gradlew :benchmark:connectedBenchmarkAndroidTest --no-daemon
+  ```
+  - Runs `MyFlowMacrobenchmark` (`coldStartup`, `playerAndLaserFrameTiming`) against the profileable `benchmark` variant (`app/src/benchmark/AndroidManifest.xml`).
+  - Open generated `.perfetto-trace` files in [ui.perfetto.dev](https://ui.perfetto.dev).
+
+---
+
+## Security / API Key Configuration (BYOK)
+
+1. **Local build (`local.properties` or `.env`, git-ignored):**
    ```properties
-   GEMINI_API_KEY=tu_api_key_de_google_ai_studio
+   GEMINI_API_KEY=your_google_ai_studio_key
    ```
-2. **En tiempo de ejecución desde la app (Recomendado para APKs compartidos):**
-   Compila sin incluir claves en `local.properties` e ingrésala directamente dentro de la app en:
-   **Menú (`⋮`) → Ajustes → Gemini API Key (Viernes AI)**. La clave guardada en DataStore tiene prioridad sobre `BuildConfig`.
-
-### 3. Compilar y ejecutar
-Abre el proyecto en **Android Studio** (SDK 34+, Min SDK 26) o compila vía Gradle:
-```bash
-./gradlew assembleDebug
-```
+2. **Runtime (recommended for shared APKs):** Enter your personal key inside the app under **`⋮` → Ajustes → Audio → Gemini API Key (Viernes AI)** (stored locally in DataStore; overrides `BuildConfig`).
+3. **Production checklist:** See [`docs/PLAY_STORE_CHECKLIST.md`](docs/PLAY_STORE_CHECKLIST.md) for the migration to Firebase AI Logic + App Check prior to public Play Store release.
 
 ---
 
-## Roadmap
+## Author / Autor
 
-- [x] Pipeline DSP Zero-GC de 10 bandas, THX 360° y Epicenter sobre Media3.
-- [x] Integración de streaming abierto 320 kbps con Audius API directo al motor DSP.
-- [x] Agente conversacional Viernes AI con `gemini-4-hydrogen` y *Function Calling*.
-- [x] Limitador Soft-Knee + Auto Pre-Amp + Perfiles automáticos por dispositivo (`AudioDeviceCallback`).
-- [ ] Analizador de espectro FFT Radix-2 (60 FPS, Zero-GC) + Auto-EQ basado en energía espectral en vivo.
-- [ ] Migración de autenticación IA a Firebase AI Logic + App Check para distribución pública.
-
----
-
-## Autor
-
-**Alberto RT (Jose Alberto Rodríguez Tellez)**  
-Fundador de **Digital Innovation & AI Solutions**  
+**Alberto RT (Jose Alberto Rodríguez Tellez)** — *Digital Innovation & AI Solutions*  
 LinkedIn: [linkedin.com/in/rt-innovation-studio159](https://www.linkedin.com/in/rt-innovation-studio159)

@@ -79,6 +79,14 @@ enum class VisualizerMode(val label: String) {
   HALO_360("Halo 360°"),
 }
 
+enum class LaserMode(val label: String, val subtitle: String) {
+  AUTO("Auto", "Escultura 3D · 3 ondas + reflejo"),
+  TUNNEL("Antigravity", "Órbita concéntrica 3D en piso"),
+  PRISMS("Star Core", "Estrella orbital de 5 lóbulos"),
+  BEAMS("Orbital Helix", "Nudos toroidales concéntricos"),
+  WAVES("Horizon", "Crestas amplias + núcleo espiral"),
+}
+
 @Serializable
 sealed interface AppRoute {
   @Serializable data object Library : AppRoute
@@ -161,6 +169,12 @@ data class DspSettings(
   val offlineModeEnabled: Boolean = false,
   val selectedSkin: WinampSkin = WinampSkin.CLASSIC_NEON,
   val visualizerMode: VisualizerMode = VisualizerMode.SPECTRUM_BARS,
+  val laserEnabled: Boolean = true,
+  val laserMode: LaserMode = LaserMode.AUTO,
+  val laserIntensity: Float = 0.72f,
+  val laserBassStrobeEnabled: Boolean = true,
+  val laserStrobeIntensity: Float = 0.75f,
+  val laserReactivitySensitivity: Float = 0.68f,
 ) {
   val virtualizerEnabled: Boolean
     get() = spatialSurroundEnabled

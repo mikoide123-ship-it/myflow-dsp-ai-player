@@ -24,6 +24,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -53,6 +54,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -60,6 +62,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalFocusManager
@@ -77,16 +82,27 @@ import com.example.model.TrackSource
 import com.example.ui.ProMusicUiState
 import com.example.ui.components.AddStreamDialog
 import com.example.ui.components.AddToPlaylistDialog
+import com.example.ui.components.AlbumsForYouCarousel
 import com.example.ui.components.AudiusStreamingContent
 import com.example.ui.components.CreatePlaylistDialog
+import com.example.ui.components.GenreBrowseGrid
 import com.example.ui.components.LibraryOverflowButton
 import com.example.ui.components.LibrarySourceSegmentedControl
+import com.example.ui.components.MyLikesHeroHeader
 import com.example.ui.components.PerfilSheet
+import com.example.ui.components.PersonalMixesCarousel
 import com.example.ui.components.ProfileAvatarButton
+import com.example.ui.components.RecentLikesColumnsCarousel
 import com.example.ui.components.RoseQuartzLiveDot
 import com.example.ui.components.TagEditorDialog
 import com.example.ui.components.TrackArtwork
 import com.example.ui.components.TrackRowItem
+import com.example.ui.components.buildGenreBrowseCards
+import com.example.ui.components.buildPersonalMixes
+import com.example.ui.theme.Gemini4Blue
+import com.example.ui.theme.GoogleBlueAccent
+import com.example.ui.theme.GoogleBlueBorder
+import com.example.ui.theme.GoogleBlueContainer
 import com.example.ui.theme.InkPrimary
 import com.example.ui.theme.InkSecondary
 import com.example.ui.theme.InkTertiary
@@ -97,6 +113,7 @@ import com.example.ui.theme.MonolithHairline
 import com.example.ui.theme.MonolithHairlineSelected
 import com.example.ui.theme.MonolithSurface
 import com.example.ui.theme.MonolithSurfaceActive
+import com.example.ui.theme.OledCardSurface
 import com.example.ui.theme.SectionOverlineStyle
 import com.example.ui.theme.TitaniumAccent
 
@@ -125,8 +142,11 @@ fun LibraryScreen(
   onSignOutProfile: () -> Unit,
   modifier: Modifier = Modifier,
   onSearchSubmit: () -> Unit = {},
+  focusSearchTrigger: Int = 0,
 ) {
   val focusManager = LocalFocusManager.current
+  val searchFocusRequester = remember { FocusRequester() }
+  val listState = rememberLazyListState()
   var selectedAlbum by remember { mutableStateOf<String?>(null) }
   var selectedArtist by remember { mutableStateOf<String?>(null) }
   var trackForTagEdit by remember { mutableStateOf<Track?>(null) }
@@ -134,6 +154,13 @@ fun LibraryScreen(
   var showAddStreamDialog by remember { mutableStateOf(false) }
   var showCreatePlaylistDialog by remember { mutableStateOf(false) }
   var showProfileSheet by remember { mutableStateOf(false) }
+
+  LaunchedEffect(focusSearchTrigger) {
+    if (focusSearchTrigger > 0) {
+      runCatching { searchFocusRequester.requestFocus() }
+      runCatching { listState.animateScrollToItem(0) }
+    }
+  }
 
   if (selectedAlbum != null || selectedArtist != null || uiState.selectedPlaylistId != null) {
     BackHandler {
@@ -261,25 +288,24 @@ fun LibraryScreen(
 
       Spacer(modifier = Modifier.height(10.dp))
 
-      // Buscador minimalista (#0D0E12 con hairline 0.75.dp) reutilizado en Local y Streaming
+      // Buscador editorial de alto contraste estilo píldora blanca ("¿Qué quieres escuchar?")
       Surface(
-        color = MonolithSurface,
-        shape = RoundedCornerShape(14.dp),
+        color = Color(0xFFF3F4F6),
+        shape = RoundedCornerShape(50),
         modifier =
           Modifier.fillMaxWidth()
             .padding(horizontal = 20.dp)
-            .height(46.dp)
-            .border(0.75.dp, MonolithHairline, RoundedCornerShape(14.dp)),
+            .height(48.dp),
       ) {
         Row(
-          modifier = Modifier.fillMaxSize().padding(horizontal = 14.dp),
+          modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
           verticalAlignment = Alignment.CenterVertically,
         ) {
           Icon(
             imageVector = Icons.Filled.Search,
             contentDescription = null,
-            tint = InkTertiary,
-            modifier = Modifier.size(19.dp),
+            tint = Color(0xFF14161A),
+            modifier = Modifier.size(20.dp),
           )
           Spacer(modifier = Modifier.width(10.dp))
           Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
@@ -287,10 +313,10 @@ fun LibraryScreen(
               Text(
                 text =
                   if (uiState.librarySourceMode == LibrarySourceMode.STREAMING)
-                    "Buscar en Audius..."
-                  else "Buscar canciones, artistas o álbumes",
-                style = MaterialTheme.typography.bodyMedium,
-                color = InkTertiary,
+                    "¿Qué quieres buscar en Audius?"
+                  else "¿Qué quieres escuchar?",
+                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                color = Color(0xFF3E424B),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
               )
@@ -299,8 +325,12 @@ fun LibraryScreen(
               value = uiState.searchQuery,
               onValueChange = onSearchChange,
               singleLine = true,
-              textStyle = MaterialTheme.typography.bodyMedium.copy(color = InkPrimary),
-              cursorBrush = SolidColor(IvoryAccent),
+              textStyle =
+                MaterialTheme.typography.bodyMedium.copy(
+                  color = Color(0xFF111318),
+                  fontWeight = FontWeight.Medium,
+                ),
+              cursorBrush = SolidColor(Gemini4Blue),
               keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
               keyboardActions =
                 KeyboardActions(
@@ -309,7 +339,10 @@ fun LibraryScreen(
                     onSearchSubmit()
                   }
                 ),
-              modifier = Modifier.fillMaxWidth().testTag("library_search_input"),
+              modifier =
+                Modifier.fillMaxWidth()
+                  .focusRequester(searchFocusRequester)
+                  .testTag("library_search_input"),
             )
           }
           if (uiState.searchQuery.isNotEmpty()) {
@@ -320,7 +353,7 @@ fun LibraryScreen(
               Icon(
                 imageVector = Icons.Filled.Close,
                 contentDescription = "Limpiar búsqueda",
-                tint = InkSecondary,
+                tint = Color(0xFF1F2329),
                 modifier = Modifier.size(16.dp),
               )
             }
@@ -344,7 +377,7 @@ fun LibraryScreen(
           modifier = Modifier.fillMaxSize(),
         )
       } else {
-        // Chips de filtro horizontales monocromáticos (Biblioteca Local + Radio)
+        // Chips de filtro horizontales Google Black OLED (Biblioteca Local + Radio)
       LazyRow(
         modifier = Modifier.fillMaxWidth(),
         contentPadding = PaddingValues(horizontal = 20.dp),
@@ -356,19 +389,19 @@ fun LibraryScreen(
             if (tab == LibraryTab.STREAMS) "Radio" else tab.label
           val containerColor by
             animateColorAsState(
-              targetValue = if (isSelected) IvoryAccent else MonolithSurface,
+              targetValue = if (isSelected) GoogleBlueContainer else OledCardSurface,
               animationSpec = tween(200),
               label = "tab_bg",
             )
           val textColor by
             animateColorAsState(
-              targetValue = if (isSelected) MonolithBlack else InkSecondary,
+              targetValue = if (isSelected) GoogleBlueAccent else InkSecondary,
               animationSpec = tween(200),
               label = "tab_fg",
             )
           val borderColor by
             animateColorAsState(
-              targetValue = if (isSelected) IvoryAccent else MonolithHairline,
+              targetValue = if (isSelected) GoogleBlueBorder else MonolithHairline,
               animationSpec = tween(200),
               label = "tab_border",
             )
@@ -402,10 +435,11 @@ fun LibraryScreen(
 
       if (uiState.isLoading) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-          CircularProgressIndicator(color = IvoryAccent, strokeWidth = 2.dp)
+          CircularProgressIndicator(color = GoogleBlueAccent, strokeWidth = 2.dp)
         }
       } else {
         LazyColumn(
+          state = listState,
           modifier = Modifier.fillMaxSize(),
           contentPadding = PaddingValues(top = 6.dp, bottom = 152.dp),
         ) {
@@ -468,54 +502,64 @@ fun LibraryScreen(
             }
           }
 
-          if (uiState.selectedTab == LibraryTab.SONGS &&
-            uiState.recentTracks.isNotEmpty() &&
-            uiState.searchQuery.isBlank()
-          ) {
-            item {
-              Column(modifier = Modifier.padding(top = 8.dp, bottom = 20.dp)) {
-                Text(
-                  text = "ESCUCHADO RECIENTEMENTE",
-                  style = SectionOverlineStyle,
-                  modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+          if (uiState.selectedTab == LibraryTab.SONGS && uiState.searchQuery.isBlank()) {
+            val personalMixes = buildPersonalMixes(uiState.artists, uiState.tracks)
+            val genreCards = buildGenreBrowseCards(uiState.tracks)
+            val favoriteTracks = uiState.tracks.filter { it.isFavorite }
+            val highlightTracks =
+              if (favoriteTracks.isNotEmpty()) favoriteTracks
+              else uiState.recentTracks.ifEmpty { uiState.tracks.take(12) }
+
+            if (uiState.albums.isNotEmpty()) {
+              item(key = "home_albums_carousel") {
+                AlbumsForYouCarousel(
+                  albums = uiState.albums,
+                  onSelectAlbum = { album ->
+                    selectedAlbum = album
+                    onSelectTab(LibraryTab.ALBUMS)
+                  },
+                  onSeeAll = { onSelectTab(LibraryTab.ALBUMS) },
+                  modifier = Modifier.padding(top = 8.dp, bottom = 22.dp),
                 )
-                LazyRow(
-                  contentPadding = PaddingValues(horizontal = 20.dp),
-                  horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                  items(uiState.recentTracks, key = { "recent_${it.id}" }) { recent ->
-                    Column(
-                      modifier =
-                        Modifier.width(126.dp)
-                          .clip(RoundedCornerShape(10.dp))
-                          .clickable { onPlayTrack(recent, uiState.recentTracks) },
-                      verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                      TrackArtwork(
-                        track = recent,
-                        size = 126.dp,
-                        cornerRadius = 10.dp,
-                        shadowElevation = 4.dp,
-                      )
-                      Text(
-                        text = recent.title,
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.Medium,
-                        color = InkPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                      )
-                      Text(
-                        text = recent.artist,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = InkSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                      )
-                    }
-                  }
-                }
               }
+            }
+
+            if (personalMixes.isNotEmpty()) {
+              item(key = "home_mixes_carousel") {
+                PersonalMixesCarousel(
+                  mixes = personalMixes,
+                  onPlayMix = { mix ->
+                    mix.tracks.firstOrNull()?.let { first -> onPlayTrack(first, mix.tracks) }
+                  },
+                  modifier = Modifier.padding(bottom = 22.dp),
+                )
+              }
+            }
+
+            if (highlightTracks.isNotEmpty()) {
+              item(key = "home_likes_columns") {
+                RecentLikesColumnsCarousel(
+                  title = if (favoriteTracks.isNotEmpty()) "Likes recientes" else "Escuchado recientemente",
+                  subtitle =
+                    if (favoriteTracks.isNotEmpty()) "Solo visible para ti · ${favoriteTracks.size} favoritas"
+                    else "Tu actividad local reciente",
+                  tracks = highlightTracks,
+                  onPlayTrack = onPlayTrack,
+                  onToggleFavorite = onToggleFavorite,
+                  onSeeAll = { onSelectTab(LibraryTab.FAVORITES) },
+                  modifier = Modifier.padding(bottom = 22.dp),
+                )
+              }
+            }
+
+            item(key = "home_genre_grid") {
+              GenreBrowseGrid(
+                genres = genreCards,
+                onSelectGenre = { genreQuery ->
+                  onSearchChange(genreQuery)
+                },
+                modifier = Modifier.padding(bottom = 20.dp),
+              )
             }
           }
 
@@ -752,6 +796,18 @@ fun LibraryScreen(
 
             LibraryTab.SONGS,
             LibraryTab.FAVORITES -> {
+              if (uiState.selectedTab == LibraryTab.FAVORITES) {
+                item(key = "favorites_hero_header") {
+                  MyLikesHeroHeader(
+                    trackCount = uiState.filteredTracks.size,
+                    onShufflePlay = {
+                      val shuffled = uiState.filteredTracks.shuffled()
+                      shuffled.firstOrNull()?.let { first -> onPlayTrack(first, shuffled) }
+                    },
+                    modifier = Modifier.padding(bottom = 8.dp),
+                  )
+                }
+              }
               if (uiState.filteredTracks.isEmpty()) {
                 item {
                   EmptyStatePanel(

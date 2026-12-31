@@ -35,6 +35,9 @@ data class DspTelemetryState(
   val activeHeadroomDb: Float = 0f,
   val activeAudioSessionId: Int = 0,
   val isSessionBound: Boolean = false,
+  val bassEnergy: Float = 0f,
+  val midEnergy: Float = 0f,
+  val trebleEnergy: Float = 0f,
 )
 
 /**
@@ -323,6 +326,15 @@ class DspController private constructor(
             val nextPeak =
               if (isAudioFlowing) audioProcessor.telemetryPeakEnergy
               else (prev.peakEnergy * 0.65f).takeIf { it > 0.005f } ?: 0f
+            val nextBass =
+              if (isAudioFlowing) audioProcessor.telemetryBassEnergy
+              else (prev.bassEnergy * 0.65f).takeIf { it > 0.005f } ?: 0f
+            val nextMid =
+              if (isAudioFlowing) audioProcessor.telemetryMidEnergy
+              else (prev.midEnergy * 0.65f).takeIf { it > 0.005f } ?: 0f
+            val nextTreble =
+              if (isAudioFlowing) audioProcessor.telemetryTrebleEnergy
+              else (prev.trebleEnergy * 0.65f).takeIf { it > 0.005f } ?: 0f
             val limiterActive = isAudioFlowing && audioProcessor.telemetryLimiterActive
             val nextGainReductionDb =
               if (isAudioFlowing) audioProcessor.telemetryGainReductionDb
@@ -341,6 +353,9 @@ class DspController private constructor(
                 activeHeadroomDb = audioProcessor.telemetryHeadroomDb,
                 activeAudioSessionId = _audioSessionId.value,
                 isSessionBound = sessionEffectsBridge.bindingState.value.isBound,
+                bassEnergy = nextBass,
+                midEnergy = nextMid,
+                trebleEnergy = nextTreble,
               )
 
             delay(TELEMETRY_POLL_INTERVAL_MS)
@@ -351,6 +366,9 @@ class DspController private constructor(
           if (current.rmsLeft > 0f ||
             current.rmsRight > 0f ||
             current.peakEnergy > 0f ||
+            current.bassEnergy > 0f ||
+            current.midEnergy > 0f ||
+            current.trebleEnergy > 0f ||
             current.isLimiterActive ||
             current.gainReductionDb > 0f
           ) {
@@ -359,6 +377,9 @@ class DspController private constructor(
                 rmsLeft = 0f,
                 rmsRight = 0f,
                 peakEnergy = 0f,
+                bassEnergy = 0f,
+                midEnergy = 0f,
+                trebleEnergy = 0f,
                 isLimiterActive = false,
                 gainReductionDb = 0f,
               )

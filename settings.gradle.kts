@@ -25,3 +25,4 @@ dependencyResolutionManagement {
 rootProject.name = "ProMusic"
 
 include(":app")
+include(":benchmark")

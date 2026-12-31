@@ -27,6 +27,9 @@ data class RawTelemetrySample(
   val gainReductionDb: Float,
   val activeHeadroomDb: Float,
   val blockCounter: Long,
+  val bassEnergy: Float = 0f,
+  val midEnergy: Float = 0f,
+  val trebleEnergy: Float = 0f,
 )
 
 /**
@@ -184,9 +187,17 @@ class ImmersiveDspAudioProcessor : BaseAudioProcessor() {
   private var limiterEnvelope: Float = 0.0f
 
   // --- Acumuladores internos de telemetría (hilo de audio exclusivo, sin asignaciones) ---
+  private val meterBassLpf = BiquadFilter()
+  private val meterMidBpf = BiquadFilter()
+  private val meterTrebleHpf = BiquadFilter()
   private var meterAccumSqL: Double = 0.0
   private var meterAccumSqR: Double = 0.0
   private var meterAccumPeak: Float = 0.0f
+  private var meterAccumSqBass: Double = 0.0
+  private var meterAccumSqMid: Double = 0.0
+  private var meterAccumSqTreble: Double = 0.0
+  private var meterAccumPeakBass: Float = 0f
+  private var meterAccumPeakTreble: Float = 0f
   private var meterSampleCount: Int = 0
   private var meterLimiterHit: Boolean = false
   private var meterMinLimiterGain: Float = 1.0f
@@ -205,6 +216,15 @@ class ImmersiveDspAudioProcessor : BaseAudioProcessor() {
     private set
 
   @Volatile var telemetryPeakEnergy: Float = 0f
+    private set
+
+  @Volatile var telemetryBassEnergy: Float = 0f
+    private set
+
+  @Volatile var telemetryMidEnergy: Float = 0f
+    private set
+
+  @Volatile var telemetryTrebleEnergy: Float = 0f
     private set
 
   @Volatile var telemetryLimiterActive: Boolean = false
@@ -388,6 +408,9 @@ class ImmersiveDspAudioProcessor : BaseAudioProcessor() {
       gainReductionDb = telemetryGainReductionDb,
       activeHeadroomDb = telemetryHeadroomDb,
       blockCounter = telemetryBlockCounter,
+      bassEnergy = telemetryBassEnergy,
+      midEnergy = telemetryMidEnergy,
+      trebleEnergy = telemetryTrebleEnergy,
     )
   }
 
@@ -430,6 +453,9 @@ class ImmersiveDspAudioProcessor : BaseAudioProcessor() {
     bassMonoLpf.configure(BiquadFilter.Type.LOW_PASS, sr, 120.0, 0.70710678)
     crossfeedIldLpf.configure(BiquadFilter.Type.LOW_PASS, sr, 2500.0, 0.70710678)
     erDampingLpf.configure(BiquadFilter.Type.LOW_PASS, sr, 5000.0, 0.70710678)
+    meterBassLpf.configure(BiquadFilter.Type.LOW_PASS, sr, 120.0, 0.70710678)
+    meterMidBpf.configure(BiquadFilter.Type.BAND_PASS, sr, 710.0, 0.65)
+    meterTrebleHpf.configure(BiquadFilter.Type.HIGH_PASS, sr, 4000.0, 0.70710678)
 
     // Taps de retardo exactos en muestras para la frecuencia de muestreo real del track
     crossfeedDelaySamples = ((sr * 0.00048).toInt()).coerceIn(4, crossfeedBufSize - 2)
@@ -471,6 +497,9 @@ class ImmersiveDspAudioProcessor : BaseAudioProcessor() {
     crossfeedIldLpf.resetState()
     erDampingLpf.resetState()
     airShelfFilter.resetState()
+    meterBassLpf.resetState()
+    meterMidBpf.resetState()
+    meterTrebleHpf.resetState()
 
     crossfeedDelayL.fill(0f)
     crossfeedDelayR.fill(0f)
@@ -490,12 +519,20 @@ class ImmersiveDspAudioProcessor : BaseAudioProcessor() {
     meterAccumSqL = 0.0
     meterAccumSqR = 0.0
     meterAccumPeak = 0f
+    meterAccumSqBass = 0.0
+    meterAccumSqMid = 0.0
+    meterAccumSqTreble = 0.0
+    meterAccumPeakBass = 0f
+    meterAccumPeakTreble = 0f
     meterSampleCount = 0
     meterLimiterHit = false
     meterMinLimiterGain = 1.0f
     telemetryRmsLeft = 0f
     telemetryRmsRight = 0f
     telemetryPeakEnergy = 0f
+    telemetryBassEnergy = 0f
+    telemetryMidEnergy = 0f
+    telemetryTrebleEnergy = 0f
     telemetryLimiterActive = false
     telemetryGainReductionDb = 0f
   }
@@ -809,6 +846,19 @@ class ImmersiveDspAudioProcessor : BaseAudioProcessor() {
     val outAbsR = if (right < 0f) -right else right
     val outPeak = if (outAbsL > outAbsR) outAbsL else outAbsR
     if (outPeak > meterAccumPeak) meterAccumPeak = outPeak
+
+    val mono = (left + right) * 0.5f
+    val bassS = meterBassLpf.processLeft(mono)
+    val midS = meterMidBpf.processLeft(mono)
+    val trebleS = meterTrebleHpf.processLeft(mono)
+    meterAccumSqBass += (bassS * bassS).toDouble()
+    meterAccumSqMid += (midS * midS).toDouble()
+    meterAccumSqTreble += (trebleS * trebleS).toDouble()
+    val absBass = if (bassS < 0f) -bassS else bassS
+    if (absBass > meterAccumPeakBass) meterAccumPeakBass = absBass
+    val absTreble = if (trebleS < 0f) -trebleS else trebleS
+    if (absTreble > meterAccumPeakTreble) meterAccumPeakTreble = absTreble
+
     meterSampleCount++
 
     if (meterSampleCount >= 2048) {
@@ -816,6 +866,12 @@ class ImmersiveDspAudioProcessor : BaseAudioProcessor() {
       telemetryRmsLeft = sqrt(meterAccumSqL * invN).toFloat().coerceIn(0f, 1f)
       telemetryRmsRight = sqrt(meterAccumSqR * invN).toFloat().coerceIn(0f, 1f)
       telemetryPeakEnergy = meterAccumPeak.coerceIn(0f, 1f)
+      val rmsBass = sqrt(meterAccumSqBass * invN).toFloat()
+      val rmsMid = sqrt(meterAccumSqMid * invN).toFloat()
+      val rmsTreble = sqrt(meterAccumSqTreble * invN).toFloat()
+      telemetryBassEnergy = (rmsBass * 1.90f + meterAccumPeakBass * 0.35f).coerceIn(0f, 1f)
+      telemetryMidEnergy = (rmsMid * 2.35f).coerceIn(0f, 1f)
+      telemetryTrebleEnergy = (rmsTreble * 3.40f + meterAccumPeakTreble * 0.45f).coerceIn(0f, 1f)
       val minGain = meterMinLimiterGain.coerceIn(0.05f, 1.0f)
       val grDb =
         if (minGain < 0.998f) (-20.0 * log10(minGain.toDouble())).toFloat().coerceIn(0f, 36f)
@@ -827,6 +883,11 @@ class ImmersiveDspAudioProcessor : BaseAudioProcessor() {
       meterAccumSqL = 0.0
       meterAccumSqR = 0.0
       meterAccumPeak = 0f
+      meterAccumSqBass = 0.0
+      meterAccumSqMid = 0.0
+      meterAccumSqTreble = 0.0
+      meterAccumPeakBass = 0f
+      meterAccumPeakTreble = 0f
       meterSampleCount = 0
       meterLimiterHit = false
       meterMinLimiterGain = 1.0f

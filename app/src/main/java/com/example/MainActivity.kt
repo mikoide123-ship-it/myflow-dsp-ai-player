@@ -40,12 +40,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.GraphicEq
-import androidx.compose.material.icons.filled.LibraryMusic
+import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.PlayCircle
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.GraphicEq
-import androidx.compose.material.icons.outlined.LibraryMusic
+import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.PlayCircle
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
@@ -59,6 +61,7 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -67,8 +70,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -94,6 +100,10 @@ import com.example.ui.screens.AudioStudioScreen
 import com.example.ui.screens.LibraryScreen
 import com.example.ui.screens.NowPlayingScreen
 import com.example.ui.screens.ViernesScreen
+import com.example.ui.screens.WelcomeScreen
+import com.example.ui.theme.GoogleBlueAccent
+import com.example.ui.theme.GoogleBlueBorder
+import com.example.ui.theme.GoogleBlueContainer
 import com.example.ui.theme.InkNavInactive
 import com.example.ui.theme.InkPrimary
 import com.example.ui.theme.MonolithBlack
@@ -121,8 +131,10 @@ private data class NavTabItem(
   val selectedIcon: ImageVector,
   val unselectedIcon: ImageVector,
   val testTag: String,
+  val isSearchTab: Boolean = false,
 )
 
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun ProMusicApp(viewModel: ProMusicViewModel = viewModel()) {
   val context = LocalContext.current
@@ -132,6 +144,9 @@ fun ProMusicApp(viewModel: ProMusicViewModel = viewModel()) {
   val snackbarHostState = remember { SnackbarHostState() }
   var showSettingsAboutSheet by remember { mutableStateOf(false) }
   var showViernesAiSheet by remember { mutableStateOf(false) }
+  var showWelcome by remember { mutableStateOf(true) }
+  var focusSearchTrigger by remember { mutableIntStateOf(0) }
+  var searchTabActive by remember { mutableStateOf(false) }
 
   val audioPermission =
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -158,13 +173,13 @@ fun ProMusicApp(viewModel: ProMusicViewModel = viewModel()) {
       viewModel.onPermissionEvaluated(granted)
     }
 
-  LaunchedEffect(Unit) {
+  LaunchedEffect(showWelcome) {
     val alreadyGranted =
       ContextCompat.checkSelfPermission(context, audioPermission) ==
         PackageManager.PERMISSION_GRANTED
     if (alreadyGranted) {
       viewModel.onPermissionEvaluated(true)
-    } else {
+    } else if (!showWelcome) {
       viewModel.onPermissionEvaluated(false)
       permissionLauncher.launch(permissionsToRequest)
     }
@@ -186,14 +201,22 @@ fun ProMusicApp(viewModel: ProMusicViewModel = viewModel()) {
     listOf(
       NavTabItem(
         route = AppRoute.Library,
-        label = "Biblioteca",
-        selectedIcon = Icons.Filled.LibraryMusic,
-        unselectedIcon = Icons.Outlined.LibraryMusic,
+        label = "Inicio",
+        selectedIcon = Icons.Filled.Home,
+        unselectedIcon = Icons.Outlined.Home,
         testTag = "nav_library",
       ),
       NavTabItem(
+        route = AppRoute.Library,
+        label = "Buscar",
+        selectedIcon = Icons.Filled.Search,
+        unselectedIcon = Icons.Outlined.Search,
+        testTag = "nav_search",
+        isSearchTab = true,
+      ),
+      NavTabItem(
         route = AppRoute.Player,
-        label = "Reproductor",
+        label = "Player",
         selectedIcon = Icons.Filled.PlayCircle,
         unselectedIcon = Icons.Outlined.PlayCircle,
         testTag = "nav_player",
@@ -218,7 +241,11 @@ fun ProMusicApp(viewModel: ProMusicViewModel = viewModel()) {
   val currentDest = backStackEntry?.destination
   val isOnPlayerRoute = currentDest?.hasRoute<AppRoute.Player>() == true
 
-  fun navigateToTab(route: AppRoute) {
+  fun navigateToTab(route: AppRoute, openSearch: Boolean = false) {
+    searchTabActive = openSearch && route == AppRoute.Library
+    if (openSearch) {
+      focusSearchTrigger++
+    }
     if (route == AppRoute.Player) {
       navController.navigate(AppRoute.Player) { launchSingleTop = true }
     } else {
@@ -230,6 +257,15 @@ fun ProMusicApp(viewModel: ProMusicViewModel = viewModel()) {
     }
   }
 
+  fun isNavItemSelected(item: NavTabItem): Boolean {
+    val onRoute = currentDest?.hasRoute(item.route::class) == true
+    return if (item.route == AppRoute.Library) {
+      onRoute && (item.isSearchTab == searchTabActive)
+    } else {
+      onRoute
+    }
+  }
+
   fun collapsePlayer() {
     if (!navController.popBackStack()) {
       navigateToTab(AppRoute.Library)
@@ -238,7 +274,12 @@ fun ProMusicApp(viewModel: ProMusicViewModel = viewModel()) {
 
   val activeTrack = uiState.playback.currentTrack
 
-  BoxWithConstraints(modifier = Modifier.fillMaxSize().background(MonolithBlack)) {
+  BoxWithConstraints(
+    modifier =
+      Modifier.fillMaxSize()
+        .background(MonolithBlack)
+        .semantics { testTagsAsResourceId = true }
+  ) {
     val isExpandedWidth = maxWidth >= 840.dp
 
     Row(modifier = Modifier.fillMaxSize()) {
@@ -249,10 +290,10 @@ fun ProMusicApp(viewModel: ProMusicViewModel = viewModel()) {
           modifier = Modifier.statusBarsPadding().navigationBarsPadding(),
         ) {
           navItems.forEach { item ->
-            val selected = currentDest?.hasRoute(item.route::class) == true
+            val selected = isNavItemSelected(item)
             NavigationRailItem(
               selected = selected,
-              onClick = { navigateToTab(item.route) },
+              onClick = { navigateToTab(item.route, openSearch = item.isSearchTab) },
               icon = {
                 Icon(
                   imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
@@ -269,9 +310,9 @@ fun ProMusicApp(viewModel: ProMusicViewModel = viewModel()) {
               },
               colors =
                 NavigationRailItemDefaults.colors(
-                  selectedIconColor = InkPrimary,
+                  selectedIconColor = GoogleBlueAccent,
                   selectedTextColor = InkPrimary,
-                  indicatorColor = Color.Transparent,
+                  indicatorColor = GoogleBlueContainer,
                   unselectedIconColor = InkNavInactive,
                   unselectedTextColor = InkNavInactive,
                 ),
@@ -332,6 +373,7 @@ fun ProMusicApp(viewModel: ProMusicViewModel = viewModel()) {
                 onOpenSettings = { showSettingsAboutSheet = true },
                 onSignInProfile = viewModel::signInProfile,
                 onSignOutProfile = viewModel::signOutProfile,
+                focusSearchTrigger = focusSearchTrigger,
               )
             }
 
@@ -358,6 +400,8 @@ fun ProMusicApp(viewModel: ProMusicViewModel = viewModel()) {
                 onStartViernesMix = viewModel::startViernesMix,
                 onOpenStudio = { navigateToTab(AppRoute.Studio) },
                 onOpenViernes = { navigateToTab(AppRoute.Viernes) },
+                onToggleLaser = viewModel::setLaserEnabled,
+                onSelectLaserMode = viewModel::setLaserMode,
               )
             }
 
@@ -443,8 +487,8 @@ fun ProMusicApp(viewModel: ProMusicViewModel = viewModel()) {
               if (!isExpandedWidth) {
                 MonolithBottomNavBar(
                   items = navItems,
-                  isRouteSelected = { route -> currentDest?.hasRoute(route::class) == true },
-                  onSelect = { navigateToTab(it) },
+                  isItemSelected = ::isNavItemSelected,
+                  onSelectItem = { item -> navigateToTab(item.route, openSearch = item.isSearchTab) },
                 )
               }
             }
@@ -473,11 +517,33 @@ fun ProMusicApp(viewModel: ProMusicViewModel = viewModel()) {
               onSetSleepTimerMinutes = viewModel::setSleepTimerMinutes,
               onSaveGeminiApiKey = viewModel::saveUserGeminiApiKey,
               onClearGeminiApiKey = viewModel::clearUserGeminiApiKey,
+              laserEnabled = uiState.dspSettings.laserEnabled,
+              laserMode = uiState.dspSettings.laserMode,
+              laserIntensity = uiState.dspSettings.laserIntensity,
+              laserBassStrobeEnabled = uiState.dspSettings.laserBassStrobeEnabled,
+              laserStrobeIntensity = uiState.dspSettings.laserStrobeIntensity,
+              laserReactivitySensitivity = uiState.dspSettings.laserReactivitySensitivity,
+              isPlaying = uiState.playback.isPlaying,
+              onSetLaserEnabled = viewModel::setLaserEnabled,
+              onSetLaserMode = viewModel::setLaserMode,
+              onSetLaserIntensity = viewModel::setLaserIntensity,
+              onSetLaserBassStrobeEnabled = viewModel::setLaserBassStrobeEnabled,
+              onSetLaserStrobeIntensity = viewModel::setLaserStrobeIntensity,
+              onSetLaserReactivitySensitivity = viewModel::setLaserReactivitySensitivity,
               onDismiss = { showSettingsAboutSheet = false },
             )
           }
         }
       }
+    }
+
+    AnimatedVisibility(
+      visible = showWelcome,
+      enter = fadeIn(tween(240)),
+      exit = fadeOut(tween(420)),
+      modifier = Modifier.fillMaxSize(),
+    ) {
+      WelcomeScreen(onStart = { showWelcome = false })
     }
   }
 }
@@ -490,8 +556,8 @@ fun ProMusicApp(viewModel: ProMusicViewModel = viewModel()) {
 @Composable
 private fun MonolithBottomNavBar(
   items: List<NavTabItem>,
-  isRouteSelected: (AppRoute) -> Boolean,
-  onSelect: (AppRoute) -> Unit,
+  isItemSelected: (NavTabItem) -> Boolean,
+  onSelectItem: (NavTabItem) -> Unit,
 ) {
   Column(
     modifier =
@@ -502,23 +568,35 @@ private fun MonolithBottomNavBar(
     Box(modifier = Modifier.fillMaxWidth().height(0.5.dp).background(MonolithHairline))
 
     Row(
-      modifier = Modifier.fillMaxWidth().height(64.dp).padding(horizontal = 8.dp),
+      modifier = Modifier.fillMaxWidth().height(68.dp).padding(horizontal = 4.dp),
       horizontalArrangement = Arrangement.SpaceAround,
       verticalAlignment = Alignment.CenterVertically,
     ) {
       items.forEach { item ->
-        val selected = isRouteSelected(item.route)
-        val itemColor by
+        val selected = isItemSelected(item)
+        val iconColor by
+          animateColorAsState(
+            targetValue = if (selected) GoogleBlueAccent else InkNavInactive,
+            animationSpec = tween(200),
+            label = "bottom_nav_icon_${item.testTag}",
+          )
+        val labelColor by
           animateColorAsState(
             targetValue = if (selected) InkPrimary else InkNavInactive,
             animationSpec = tween(200),
-            label = "bottom_nav_color_${item.testTag}",
+            label = "bottom_nav_label_${item.testTag}",
           )
-        val indicatorColor by
+        val pillColor by
           animateColorAsState(
-            targetValue = if (selected) RoseQuartz else Color.Transparent,
+            targetValue = if (selected) GoogleBlueContainer else Color.Transparent,
             animationSpec = tween(200),
-            label = "bottom_nav_indicator_${item.testTag}",
+            label = "bottom_nav_pill_${item.testTag}",
+          )
+        val pillBorder by
+          animateColorAsState(
+            targetValue = if (selected) GoogleBlueBorder else Color.Transparent,
+            animationSpec = tween(200),
+            label = "bottom_nav_border_${item.testTag}",
           )
 
         Column(
@@ -529,34 +607,36 @@ private fun MonolithBottomNavBar(
               .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
-                onClick = { onSelect(item.route) },
+                onClick = { onSelectItem(item) },
               )
-              .padding(bottom = 6.dp),
+              .padding(vertical = 6.dp),
           horizontalAlignment = Alignment.CenterHorizontally,
+          verticalArrangement = Arrangement.Center,
         ) {
-          // Línea superior minimalista de 20.dp x 2.dp en blanco puro para la pestaña activa
           Box(
             modifier =
-              Modifier.width(20.dp)
-                .height(2.dp)
-                .clip(RoundedCornerShape(bottomStart = 2.dp, bottomEnd = 2.dp))
-                .background(indicatorColor)
-          )
-          Spacer(modifier = Modifier.height(7.dp))
-          Icon(
-            imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
-            contentDescription = item.label,
-            tint = itemColor,
-            modifier = Modifier.size(22.dp),
-          )
-          Spacer(modifier = Modifier.height(3.dp))
+              Modifier.width(48.dp)
+                .height(30.dp)
+                .clip(RoundedCornerShape(50))
+                .background(pillColor)
+                .border(0.75.dp, pillBorder, RoundedCornerShape(50)),
+            contentAlignment = Alignment.Center,
+          ) {
+            Icon(
+              imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
+              contentDescription = item.label,
+              tint = iconColor,
+              modifier = Modifier.size(21.dp),
+            )
+          }
+          Spacer(modifier = Modifier.height(4.dp))
           Text(
             text = item.label,
             fontFamily = FontFamily.SansSerif,
-            fontSize = 11.sp,
+            fontSize = 10.5.sp,
             lineHeight = 13.sp,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-            color = itemColor,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            color = labelColor,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
           )

@@ -126,14 +126,14 @@ fun ViernesScreen(
           }
 
           // 1.5 Acceso directo minimalista a Viernes AI (gemini-4-hydrogen)
-          val aiCardShape = RoundedCornerShape(16.dp)
+          val aiCardShape = RoundedCornerShape(18.dp)
           Row(
             modifier =
               Modifier.fillMaxWidth()
                 .clip(aiCardShape)
-                .background(Color(0xFF13161C))
+                .background(com.example.ui.theme.OledCardSurface)
                 .border(0.75.dp, MonolithHairline, aiCardShape)
-                .obsidianContourShimmer(cornerRadius = 16.dp, intensity = 0.85f)
+                .obsidianContourShimmer(cornerRadius = 18.dp, intensity = 0.72f)
                 .obsidianPress(targetScale = 0.98f, role = Role.Button, onClick = onOpenViernesAi)
                 .padding(horizontal = 16.dp, vertical = 14.dp)
                 .testTag("viernes_screen_open_ai_card"),
@@ -142,16 +142,16 @@ fun ViernesScreen(
           ) {
             Box(
               modifier =
-                Modifier.size(36.dp)
+                Modifier.size(38.dp)
                   .clip(CircleShape)
-                  .background(MonolithSurfaceActive)
-                  .border(0.75.dp, RoseQuartz.copy(alpha = 0.25f), CircleShape),
+                  .background(com.example.ui.theme.GoogleBlueContainer)
+                  .border(0.75.dp, com.example.ui.theme.GoogleBlueBorder, CircleShape),
               contentAlignment = Alignment.Center,
             ) {
               Icon(
                 imageVector = Icons.Rounded.AutoAwesome,
                 contentDescription = null,
-                tint = RoseQuartz,
+                tint = com.example.ui.theme.GoogleBlueAccent,
                 modifier = Modifier.size(18.dp),
               )
             }
@@ -187,8 +187,8 @@ fun ViernesScreen(
             Box(
               modifier =
                 Modifier.clip(RoundedCornerShape(50))
-                  .background(IvoryAccent)
-                  .padding(horizontal = 12.dp, vertical = 6.dp),
+                  .background(com.example.ui.theme.GoogleBlueAccent)
+                  .padding(horizontal = 14.dp, vertical = 7.dp),
               contentAlignment = Alignment.Center,
             ) {
               Text(

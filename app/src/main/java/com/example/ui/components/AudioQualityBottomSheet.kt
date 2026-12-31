@@ -163,10 +163,10 @@ fun AudioQualityBottomSheet(
         },
         colors =
           ButtonDefaults.buttonColors(
-            containerColor = IvoryAccent,
+            containerColor = com.example.ui.theme.GoogleBlueAccent,
             contentColor = MonolithBlack,
           ),
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(50),
         modifier = Modifier.fillMaxWidth().height(48.dp).testTag("quality_sheet_open_studio"),
       ) {
         Icon(

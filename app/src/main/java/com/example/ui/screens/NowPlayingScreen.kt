@@ -57,6 +57,8 @@ import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Timer
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Flare
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -92,12 +94,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.media3.common.Player
 import com.example.audio.DspTelemetryState
+import com.example.model.LaserMode
 import com.example.model.Track
 import com.example.model.TrackSource
 import com.example.model.ViernesMood
 import com.example.ui.ProMusicUiState
 import com.example.ui.components.AddToPlaylistDialog
 import com.example.ui.components.AudioQualityBottomSheet
+import com.example.ui.components.AudioReactiveLaserBackground
 import com.example.ui.components.LyricsBottomSheet
 import com.example.ui.components.QueueBottomSheet
 import com.example.ui.components.ReactiveWaveVisualizer
@@ -153,6 +157,8 @@ fun NowPlayingScreen(
   onStartViernesMix: (ViernesMood) -> Unit,
   onOpenStudio: () -> Unit,
   onOpenViernes: () -> Unit,
+  onToggleLaser: (Boolean) -> Unit = {},
+  onSelectLaserMode: (LaserMode) -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   val context = LocalContext.current
@@ -219,6 +225,9 @@ fun NowPlayingScreen(
       rmsRight = dspTelemetry.rmsRight,
       peakEnergy = dspTelemetry.peakEnergy,
       bpm = track?.bpm ?: 118,
+      bassEnergy = dspTelemetry.bassEnergy,
+      midEnergy = dspTelemetry.midEnergy,
+      trebleEnergy = dspTelemetry.trebleEnergy,
     )
 
   // Compresión táctil del botón central Play/Pause
@@ -280,6 +289,22 @@ fun NowPlayingScreen(
               radius = 860f,
             )
           )
+    )
+
+    // Láseres audiorítmicos 3D con mapeo independiente de 3 bandas (bajos, medios y agudos)
+    AudioReactiveLaserBackground(
+      enabled = uiState.dspSettings.laserEnabled,
+      mode = uiState.dspSettings.laserMode,
+      intensity = uiState.dspSettings.laserIntensity,
+      isPlaying = uiState.playback.isPlaying,
+      bpm = track?.bpm ?: 118,
+      reactiveSignal = reactiveSignal,
+      bassStrobeEnabled = uiState.dspSettings.laserBassStrobeEnabled,
+      strobeIntensity =
+        if (uiState.dspSettings.laserBassStrobeEnabled) uiState.dspSettings.laserStrobeIntensity
+        else 0f,
+      reactivitySensitivity = uiState.dspSettings.laserReactivitySensitivity,
+      modifier = Modifier.fillMaxSize(),
     )
 
     Column(
@@ -438,6 +463,53 @@ fun NowPlayingScreen(
                     onClick = {
                       optionsMenuExpanded = false
                       showLyricsEditorSheet = true
+                    },
+                  )
+                }
+                DropdownMenuItem(
+                  text = {
+                    Text(
+                      text =
+                        if (uiState.dspSettings.laserEnabled) "Desactivar láseres"
+                        else "Activar láseres",
+                      color = InkPrimary,
+                    )
+                  },
+                  leadingIcon = {
+                    Icon(
+                      Icons.Outlined.Flare,
+                      contentDescription = null,
+                      tint =
+                        if (uiState.dspSettings.laserEnabled) com.example.ui.theme.GoogleBlueAccent
+                        else InkSecondary,
+                    )
+                  },
+                  onClick = {
+                    optionsMenuExpanded = false
+                    onToggleLaser(!uiState.dspSettings.laserEnabled)
+                  },
+                )
+                if (uiState.dspSettings.laserEnabled) {
+                  val modes = LaserMode.entries
+                  val nextMode =
+                    modes[(modes.indexOf(uiState.dspSettings.laserMode) + 1) % modes.size]
+                  DropdownMenuItem(
+                    text = {
+                      Text(
+                        text = "Forma láser: ${uiState.dspSettings.laserMode.label} → ${nextMode.label}",
+                        color = InkPrimary,
+                      )
+                    },
+                    leadingIcon = {
+                      Icon(
+                        Icons.Outlined.AutoAwesome,
+                        contentDescription = null,
+                        tint = com.example.ui.theme.GoogleCyanAccent,
+                      )
+                    },
+                    onClick = {
+                      optionsMenuExpanded = false
+                      onSelectLaserMode(nextMode)
                     },
                   )
                 }
@@ -1036,13 +1108,19 @@ private fun TopViewPillOption(
 ) {
   val bg by
     animateColorAsState(
-      targetValue = if (selected) IvoryAccent else Color.Transparent,
+      targetValue = if (selected) com.example.ui.theme.GoogleBlueContainer else Color.Transparent,
       animationSpec = tween(200),
       label = "pill_bg_$label",
     )
+  val border by
+    animateColorAsState(
+      targetValue = if (selected) com.example.ui.theme.GoogleBlueBorder else Color.Transparent,
+      animationSpec = tween(200),
+      label = "pill_border_$label",
+    )
   val fg by
     animateColorAsState(
-      targetValue = if (selected) MonolithBlack else InkSecondary,
+      targetValue = if (selected) com.example.ui.theme.GoogleBlueAccent else InkSecondary,
       animationSpec = tween(200),
       label = "pill_fg_$label",
     )
@@ -1051,8 +1129,9 @@ private fun TopViewPillOption(
     modifier =
       Modifier.clip(RoundedCornerShape(50))
         .background(bg)
+        .border(0.75.dp, border, RoundedCornerShape(50))
         .clickable(onClick = onClick)
-        .padding(horizontal = 10.dp, vertical = 5.dp)
+        .padding(horizontal = 11.dp, vertical = 5.dp)
         .testTag(testTag),
     contentAlignment = Alignment.Center,
   ) {
