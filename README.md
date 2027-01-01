@@ -109,7 +109,16 @@ Key test suites in `app/src/test/java/com/example/`:
 
 ---
 
-## Author / Autor
+## Author & Credentials / Autor y Credenciales
 
-**Alberto RT (Jose Alberto Rodríguez Tellez)** — *Digital Innovation & AI Solutions*  
-LinkedIn: [linkedin.com/in/rt-innovation-studio159](https://www.linkedin.com/in/rt-innovation-studio159)
+**Alberto RT (Jose Alberto Rodríguez Tellez)** — *Agentic AI & Android Developer*  
+- LinkedIn: [linkedin.com/in/rt-innovation-studio159](https://www.linkedin.com/in/rt-innovation-studio159)
+- Google Skills: [skills.google/public_profiles/48bcf495-a79d-42f1-b27f-d7477cdceb01](https://www.skills.google/public_profiles/48bcf495-a79d-42f1-b27f-d7477cdceb01?locale=es) — **Liga de Bronce · 576 puntos**
+
+### Google Cloud Skills Badges & Acquired Competencies / Insignias y Habilidades Adquiridas
+
+| Badge / Insignia | Date / Fecha | Acquired Skills / Habilidades Adquiridas |
+| :--- | :--- | :--- |
+| **Agent Fundamentals** (*Conceptos básicos sobre los agentes*) | Ene 1, 2027 | Ciclo del agente (*Perceive, think, act, check*), arquitectura de agentes y capa de **Orquestación** (*Orchestration*) para coordinar modelo, herramientas y prompts |
+| **Enterprise Agents and Use Cases** (*Agentes empresariales y casos de uso*) | Ene 1, 2027 | Diseño y evaluación de agentes empresariales, automatización de flujos y casos de uso aplicados |
+
