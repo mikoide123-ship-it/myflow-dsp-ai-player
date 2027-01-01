@@ -59,21 +59,26 @@ class AjustesYAcercaSheetUiTest {
       }
     }
 
+    // Pausar el reloj automático porque LaserModePreviewCard anima continuamente en la pestaña Láser
+    composeTestRule.mainClock.autoAdvance = false
+    composeTestRule.mainClock.advanceTimeBy(300)
+
     // 1. Pestaña inicial: Audio
     composeTestRule.onNodeWithTag("settings_tab_audio").assertIsDisplayed()
     composeTestRule.onAllNodesWithText("4s")[0].assertIsDisplayed()
 
     // 2. Cambiar a pestaña: Láser
     composeTestRule.onNodeWithTag("settings_tab_visuals").performClick()
-    composeTestRule.waitForIdle()
+    composeTestRule.mainClock.advanceTimeBy(500)
     composeTestRule.onNodeWithTag("settings_laser_switch").assertIsDisplayed()
     composeTestRule.onNodeWithTag("settings_laser_strobe_switch").assertIsDisplayed()
     composeTestRule.onNodeWithTag("settings_laser_mode_beams").performClick()
+    composeTestRule.mainClock.advanceTimeBy(200)
     assertEquals(LaserMode.BEAMS, selectedLaserMode)
 
     // 3. Cambiar a pestaña: Acerca (Ficha Técnica Google Play Original)
     composeTestRule.onNodeWithTag("settings_tab_about").performClick()
-    composeTestRule.waitForIdle()
+    composeTestRule.mainClock.advanceTimeBy(500)
     composeTestRule.onNodeWithTag("developer_spec_card").assertIsDisplayed()
     composeTestRule.onNodeWithText("MyFlow").assertIsDisplayed()
     composeTestRule.onNodeWithTag("developer_linkedin_button").assertIsDisplayed()
